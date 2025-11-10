@@ -1,58 +1,32 @@
 ﻿using System;
-using System.Globalization;
+using System.IO;
 
-namespace SimpleDb;
+namespace aramMyAdmin;
 
 class Program
 {
-    static void Main()
+    static void Main(string[] args)
     {
-        Console.WriteLine("SimpleDB (binary). Commands: insert, read, get, exit");
-        var t = new Table("Sample");
+        Console.WriteLine("Welcome to aramMyAdmin! Type EXIT to quit.");
+
+        var commandManager = new CommandManager();
 
         while (true)
         {
-            Console.Write("> ");
-            var line = Console.ReadLine();
-            if (line is null) break;
-            if (line.Equals("exit", StringComparison.OrdinalIgnoreCase)) break;
+            Console.Write("aramMyadmin >");
+            string commandLine = Console.ReadLine();
 
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0) continue;
+            //TODO: Handle null input
+
+            if (commandLine.ToUpper() == "EXIT") break;
 
             try
             {
-                switch (parts[0].ToLowerInvariant())
-                {
-                    case "insert":
-                        // insert <id> <yyyy-mm-dd> <name>
-                        if (parts.Length < 4) { Console.WriteLine("Usage: insert <id> <yyyy-mm-dd> <name>"); break; }
-                        int id = int.Parse(parts[1]);
-                        var dt = DateTime.ParseExact(parts[2], "yyyy-MM-dd", CultureInfo.InvariantCulture);
-                        var name = parts[3];
-                        t.Insert(id, dt, name);
-                        Console.WriteLine("1 row inserted.");
-                        break;
-
-                    case "read":
-                        t.ReadAll();
-                        break;
-
-                    case "get":
-                        // get <n>
-                        if (parts.Length < 2) { Console.WriteLine("Usage: get <n>"); break; }
-                        int n = int.Parse(parts[1]);
-                        t.GetRow(n);
-                        break;
-
-                    default:
-                        Console.WriteLine("Unknown command.");
-                        break;
-                }
+                commandManager.ExecuteCommand(commandLine);
             }
             catch (Exception ex)
             {
-                Console.WriteLine("ERR: " + ex.Message);
+                Console.WriteLine($"Error: {ex.Message}");
             }
         }
     }
