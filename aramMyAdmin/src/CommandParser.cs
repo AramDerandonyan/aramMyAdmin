@@ -11,18 +11,46 @@ public static class CommandParser
 
     public static CreateTableResult ParseCreateTable(string commandLine)
     {
-        string content = commandLine.Substring("CREATE TABLE".Length).Trim();
+        string commandPart = StringHelper.Substring(commandLine, "CREATE TABLE".Length, commandLine.Length - "CREATE TABLE".Length);
+        string content = StringHelper.Trim(commandPart);
 
-        int bracketOpen = content.IndexOf('(');
-        //TODO: Missing opening bracket error handling
+        int bracketOpen = StringHelper.IndexOf(content, '(');
+        if (bracketOpen == -1)
+        {
+            throw new ArgumentException("Syntax Error: Missing opening parenthesis in CREATE TABLE command.");
+        }
 
-        string tableName = content.Substring(0, bracketOpen).Trim();
-        //TODO: Missing table name error handling
+        string tableNamePart = StringHelper.Substring(content, 0, bracketOpen);
+        string tableName = StringHelper.Trim(tableNamePart);
+        if (tableName.Length == 0)
+        {
+            throw new ArgumentException("Syntax Error: Missing table name.");
+        }
 
-        int bracketClose = content.LastIndexOf(')');
-        //TODO: Missing closing bracket error handling
+        // Намерете съответстващата затваряща скоба, като игнорирате скоби, които са част
+        // от дефиниции на типове (например string(50)). Правим баланс на скобите.
+        int bracketClose = -1;
+        int depth = 0;
+        for (int i = bracketOpen; i < content.Length; i++)
+        {
+            if (content[i] == '(') depth++;
+            else if (content[i] == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    bracketClose = i;
+                    break;
+                }
+            }
+        }
+        if (bracketClose == -1 || bracketClose <= bracketOpen)
+        {
+            throw new ArgumentException("Syntax Error: Missing closing parenthesis in CREATE TABLE command.");
+        }
 
-        string columnsString = content.Substring(bracketOpen + 1, bracketClose - bracketOpen - 1).Trim();
+    int columnsLength = bracketClose - bracketOpen - 1;
+    string columnsString = StringHelper.Trim(StringHelper.Substring(content, bracketOpen + 1, columnsLength));
 
         List<ColumnDefinition> columnDefs = ParseColumnDefinitions(columnsString);
 
@@ -37,48 +65,103 @@ public static class CommandParser
     {
         var columnDefs = new List<ColumnDefinition>();
 
-        string[] columnParts = columnsString.Split(',');
+        string[] columnParts = StringHelper.Split(columnsString, ',');
 
         foreach (string part in columnParts)
         {
-            string currentPart = part.Trim();
-            if (string.IsNullOrEmpty(currentPart)) continue;
+            string currentPart = StringHelper.Trim(part);
+            // Пропускане на празните части, оставени от CustomSplit при последователни запетаи
+            if (currentPart.Length == 0) continue; 
 
             columnDefs.Add(ParseSingleColumn(currentPart));
         }
-        //TODO: Error handling for no columns
+
+        if (columnDefs.Count == 0)
+        {
+             throw new ArgumentException("Syntax Error: CREATE TABLE must define at least one column.");
+        }
 
         return columnDefs;
     }
-    private static ColumnDefinition ParseSingleColumn(string columnsString)
+    
+    private static ColumnDefinition ParseSingleColumn(string columnString)
     {
         var def = new ColumnDefinition();
 
-        string[] parts = columnsString.Split(':', 2);
-        //TODO: Error handling for missing ':'
+        string[] parts = StringHelper.Split(columnString, ':');
 
-        def.Name = parts[0].Trim();
-        string typeAndDefault = parts[1].Trim();
+        if (parts.Length < 2)
+        {
+            throw new ArgumentException($"Syntax Error: Missing colon (:) separator in column definition: {columnString}");
+        }
+    
+        
+        def.Name = StringHelper.Trim(parts[0]);
+        
+        string typeAndDefault = StringHelper.Trim(StringHelper.CombineParts(parts, 1));
 
         string typeString;
-        int defaultIndex = typeAndDefault.IndexOf("default", StringComparison.OrdinalIgnoreCase);
-        if (defaultIndex != -1)
-        {
-            typeString = typeAndDefault.Substring(0, defaultIndex).Trim();
-            string defaultValuePart = typeAndDefault.Substring(defaultIndex + "default".Length).Trim();
 
-            if (defaultValuePart.StartsWith("'") && defaultValuePart.EndsWith("'"))
+        string lowerTypeAndDefault = StringHelper.ToLower(typeAndDefault);
+
+        int defaultIndex = -1;
+        string lower = lowerTypeAndDefault;
+        for (int i = 0; i + "default".Length <= lower.Length; i++)
+        {
+            if (lower[i] == 'd' && StringHelper.CheckSubstring(lower, i, "default"))
             {
-                def.DefaultValue = defaultValuePart.Trim('\'');
-            }
-            else
-            {
-                throw new ArgumentException($"Syntax Error: Invalid default value format for column '{def.Name}'. Must be enclosed in single quotes.");
+                defaultIndex = i;
+                break;
             }
         }
-        else
+
+        if (defaultIndex != -1)
         {
-            typeString = typeAndDefault;
+
+            string typePart = StringHelper.Trim(StringHelper.Substring(typeAndDefault, 0, defaultIndex));
+
+            typeString = typePart;
+
+            
+
+            int valueStartIndex = defaultIndex + "default".Length;
+
+            if (valueStartIndex < typeAndDefault.Length && typeAndDefault[valueStartIndex] == ' ')
+
+            {
+
+                valueStartIndex++;
+
+            }
+
+            string defaultValuePart = StringHelper.Trim(StringHelper.Substring(typeAndDefault, valueStartIndex, typeAndDefault.Length - valueStartIndex));
+
+            
+
+            if (defaultValuePart.Length > 1 && defaultValuePart[0] == '\'' && defaultValuePart[defaultValuePart.Length - 1] == '\'')
+
+            {
+
+                def.DefaultValue = StringHelper.Substring(defaultValuePart, 1, defaultValuePart.Length - 2);
+
+            }
+
+            else
+
+            {
+
+                throw new ArgumentException($"Syntax Error: Invalid default value format for column '{def.Name}'. Must be enclosed in single quotes.");
+
+            }
+
+        }
+
+        else
+
+        {
+
+            typeString = StringHelper.Trim(typeAndDefault);
+
         }
 
         ParseColumnType(typeString, def);
@@ -88,28 +171,28 @@ public static class CommandParser
 
     private static void ParseColumnType(string typeString, ColumnDefinition def)
     {
-        string lowerType = typeString.ToLower().Trim();
+        string trimmedType = StringHelper.Trim(typeString);
+        string lowerType = StringHelper.ToLower(trimmedType);
 
-        if (lowerType == "int")
+        if (StringHelper.Equals(lowerType, "int"))
         {
             def.Type = ColumnType.INT;
         }
-        else if (lowerType == "date")
+        else if (StringHelper.Equals(lowerType, "date"))
         {
             def.Type = ColumnType.DATE;
         }
-        else if (lowerType.StartsWith("string"))
+        else if (StringHelper.StartsWith(lowerType, "string"))
         {
             def.Type = ColumnType.STRING;
 
-            // Извличане на размера M: string(100)
-            int start = lowerType.IndexOf('(');
-            int end = lowerType.IndexOf(')');
+            int start = StringHelper.IndexOf(lowerType, '(');
+            int end = StringHelper.IndexOf(lowerType, ')');
 
             if (start != -1 && end != -1 && end > start)
             {
-                string sizeStr = lowerType.Substring(start + 1, end - start - 1).Trim();
-                // Стандартен TryParse
+                string sizeStr = StringHelper.Trim(StringHelper.Substring(lowerType, start + 1, end - start - 1));
+                
                 if (int.TryParse(sizeStr, out int size) && size > 0)
                 {
                     def.MaxStringLength = size;

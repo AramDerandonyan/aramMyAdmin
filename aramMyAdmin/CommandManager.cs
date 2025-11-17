@@ -20,10 +20,10 @@ public class CommandManager
 
     public void ExecuteCommand(string commandLine)
     {
-        string trimmedCommand = commandLine.Trim();
-        string upperCommand = trimmedCommand.ToUpper();
+        string trimmedCommand = StringHelper.Trim(commandLine);
+        string upperCommand = StringHelper.ToUpper(trimmedCommand);
 
-        if (upperCommand.StartsWith("CREATE TABLE"))
+        if (StringHelper.StartsWith(upperCommand, "CREATE TABLE"))
         {
             var result = CommandParser.ParseCreateTable(trimmedCommand);
 
