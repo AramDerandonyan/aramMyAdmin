@@ -29,9 +29,62 @@ public class CommandManager
 
             TableMetadata metadata = CalculateSchema(result.TableName, result.ColumnDefinitions);
             SaveTableSchema(metadata);
+        } else if (StringHelper.StartsWith(upperCommand, "TABLEINFO"))
+        {
+            HandleTableInfo(trimmedCommand);
         }
         //TODO: else if for other commands
     }
+    public void HandleTableInfo(string input)
+    {
+        string[] parts = StringHelper.Split(input, ' ');
+        //TODO: Error handling for no table name
+
+        string tableName = parts[1];
+        //TODO: Error handling for missing table name
+
+        TableMetadata metadata = LoadTableSchema(tableName);
+
+        Console.WriteLine($"--- Table information for {metadata.TableName} ---");
+        Console.WriteLine($"Total Records: {metadata.RecordCount}");
+        Console.WriteLine($"Total Size: {metadata.RecordSize} bytes");
+
+        long dataFileSize = metadata.RecordCount * metadata.RecordSize;
+        Console.WriteLine($"Data File Size: {dataFileSize} bytes");
+        Console.WriteLine("\nColumns:");
+        Console.WriteLine("-----------------------------------------------------");
+
+        const int colWidthName = 20;
+        const int colWidthType = 10;
+        const int colWidthSize = 10;
+
+        Console.Write(StringHelper.PadRight("Name", colWidthName));
+        Console.Write(StringHelper.PadRight("Type", colWidthType));
+        Console.Write(StringHelper.PadRight("Size", colWidthSize));
+        Console.WriteLine("Default Value");
+
+        foreach (var col in metadata.Columns)
+        {
+            string colType = col.Type.ToString();
+            string size = "";
+
+            if (col.Type == ColumnType.STRING)
+            {
+                size = col.MaxStringLength.ToString();
+            }
+            else
+            {
+                size = col.FixedByteSize.ToString();
+            }
+
+            Console.Write(StringHelper.PadRight(col.Name, colWidthName));
+            Console.Write(StringHelper.PadRight(colType, colWidthType));
+            Console.Write(StringHelper.PadRight(size, colWidthSize));
+            Console.WriteLine(col.DefaultValue ?? "NULL");
+        }
+        Console.WriteLine("-----------------------------------------------------");
+    }
+    
 
     public TableMetadata LoadTableSchema(string tableName)
     {

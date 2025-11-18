@@ -143,12 +143,12 @@ public static class StringHelper
         {
             return false;
         }
-        
+
         for (int i = 0; i < target.Length; i++)
         {
             char sourceChar = source[startIndex + i];
             char targetChar = target[i];
-            
+
             if (sourceChar >= 'A' && sourceChar <= 'Z') sourceChar = (char)(sourceChar + 32);
             if (targetChar >= 'A' && targetChar <= 'Z') targetChar = (char)(targetChar + 32);
 
@@ -162,23 +162,23 @@ public static class StringHelper
     public static string Substring(string input, int startIndex, int length)
     {
         if (startIndex < 0 || length < 0 || startIndex + length > input.Length)
-    {
-        if (startIndex < 0 || startIndex >= input.Length) return string.Empty;
-        
-        if (startIndex + length > input.Length)
         {
-            length = input.Length - startIndex;
-        }
-        
-        if (length <= 0) return string.Empty;
-    }
+            if (startIndex < 0 || startIndex >= input.Length) return string.Empty;
 
-    char[] result = new char[length];
-    for (int i = 0; i < length; i++)
-    {
-        result[i] = input[startIndex + i];
-    }
-    return new string(result);
+            if (startIndex + length > input.Length)
+            {
+                length = input.Length - startIndex;
+            }
+
+            if (length <= 0) return string.Empty;
+        }
+
+        char[] result = new char[length];
+        for (int i = 0; i < length; i++)
+        {
+            result[i] = input[startIndex + i];
+        }
+        return new string(result);
     }
     public static string[] Split(string input, char separator)
     {
@@ -205,20 +205,43 @@ public static class StringHelper
 
         return result;
     }
-    public static int IndexOf(string input, char target, int startIndex = 0)
-{
-    if (startIndex < 0 || startIndex >= input.Length)
+    public static string PadRight(string input, int totalWidth)
     {
+        if (input.Length >= totalWidth)
+        {
+            return input;
+        }
+
+        int paddingNeeded = totalWidth - input.Length;
+        char[] padding = new char[paddingNeeded];
+        for (int i = 0; i < paddingNeeded; i++)
+            padding[i] = ' ';
+        
+        char[] result = new char[totalWidth];
+
+        for (int i = 0; i < input.Length; i++)
+            result[i] = input[i];
+
+        for (int i = 0; i < paddingNeeded; i++)
+            result[input.Length + i] = padding[i];
+
+        return new string(result);
+
+    }
+    public static int IndexOf(string input, char target, int startIndex = 0)
+    {
+        if (startIndex < 0 || startIndex >= input.Length)
+        {
+            return -1;
+        }
+
+        for (int i = startIndex; i < input.Length; i++)
+        {
+            if (input[i] == target)
+            {
+                return i;
+            }
+        }
         return -1;
     }
-    
-    for (int i = startIndex; i < input.Length; i++)
-    {
-        if (input[i] == target)
-        {
-            return i;
-        }
-    }
-    return -1;
-}
 }
