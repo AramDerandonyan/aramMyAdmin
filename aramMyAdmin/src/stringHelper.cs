@@ -205,6 +205,26 @@ public static class StringHelper
 
         return result;
     }
+    public static int ParseInt(string input)
+    {
+        if(int.TryParse(input, out int result))
+        {
+            return result;
+        }
+        throw new ArgumentException($"Invalid integer value: {input}");
+    }
+    public static long ParseDate(string input)
+    {
+        string[] parts = StringHelper.Split(input, '-');
+
+        int date = ParseInt(StringHelper.Trim(parts[0]));
+        int  month = ParseInt(StringHelper.Trim(parts[1]));
+        int year = ParseInt(StringHelper.Trim(parts[2]));
+
+
+        DateTime dt = new DateTime(year, month, date);
+        return dt.Ticks;
+    }
     public static string PadRight(string input, int totalWidth)
     {
         if (input.Length >= totalWidth)

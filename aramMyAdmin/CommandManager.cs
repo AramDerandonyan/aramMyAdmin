@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices.Marshalling;
 
 public class CommandManager
 {
@@ -29,9 +30,19 @@ public class CommandManager
 
             TableMetadata metadata = CalculateSchema(result.TableName, result.ColumnDefinitions);
             SaveTableSchema(metadata);
-        } else if (StringHelper.StartsWith(upperCommand, "TABLEINFO"))
+        }
+        else if (StringHelper.StartsWith(upperCommand, "TABLEINFO"))
         {
             HandleTableInfo(trimmedCommand);
+        }
+        else if (StringHelper.StartsWith(upperCommand, "INSERT INTO"))
+        {
+            var result = CommandParser.ParseInsert(trimmedCommand);
+            HandleInsert(result);
+        } else if (StringHelper.StartsWith(upperCommand, "GET ROW"))
+        {
+            var result = CommandParser.ParseGetRow(trimmedCommand);
+            HandleGetRow(result);
         }
         //TODO: else if for other commands
     }
@@ -84,7 +95,7 @@ public class CommandManager
         }
         Console.WriteLine("-----------------------------------------------------");
     }
-    
+
 
     public TableMetadata LoadTableSchema(string tableName)
     {
@@ -121,6 +132,170 @@ public class CommandManager
             }
 
             return metadata;
+        }
+    }
+
+    private void HandleInsert(CommandParser.InsertResult result)
+    {
+        TableMetadata metadata = LoadTableSchema(result.TableName);
+
+        byte[] recordBuffer = new byte[metadata.RecordSize];
+
+        recordBuffer[0] = 1;
+
+        foreach (var col in metadata.Columns)
+        {
+            string valueToInsert = null;
+
+            int index = -1;
+            for (int i = 0; i < result.Columns.Length; i++)
+            {
+                if (StringHelper.Equals(StringHelper.ToLower(result.Columns[i]), StringHelper.ToLower(col.Name)))
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index != -1)
+            {
+                valueToInsert = result.Values[index];
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(col.DefaultValue))
+                    valueToInsert = col.DefaultValue;
+                else
+                    throw new Exception($"Field '{col.Name}' is missing and has no default value.");
+            }
+
+            byte[] fieldBytes = null;
+
+            if (col.Type == ColumnType.INT)
+            {
+                int val = StringHelper.ParseInt(valueToInsert);
+                fieldBytes = BitConverter.GetBytes(val);
+            }
+            else if (col.Type == ColumnType.DATE)
+            {
+                long val = StringHelper.ParseInt(valueToInsert);
+                fieldBytes = BitConverter.GetBytes(val);
+            }
+            else if (col.Type == ColumnType.STRING)
+            {
+                byte[] rawString = System.Text.Encoding.UTF8.GetBytes(valueToInsert);
+                fieldBytes = new byte[col.MaxStringLength];
+
+                int len = rawString.Length > col.MaxStringLength ? col.MaxStringLength : rawString.Length;
+                Array.Copy(rawString, 0, fieldBytes, 0, len);
+            }
+            Array.Copy(fieldBytes, 0, recordBuffer, col.ByteOffset, fieldBytes.Length);
+        }
+        string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+
+        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Write))
+        {
+            fs.Seek(0, SeekOrigin.End);
+            fs.Write(recordBuffer, 0, recordBuffer.Length);
+        }
+
+        metadata.RecordCount++;
+        UpdateMetadataRecordCount(metadata);
+
+        Console.WriteLine($"Inserted record into table '{metadata.TableName}'.");
+    }
+    private void UpdateMetadataRecordCount(TableMetadata metadata)
+    {
+        string schemaPath = Path.Combine(DB_ROOT, metadata.TableName, $"schema.{SCHEMA_EXTENSION}");
+
+        using (var fs = new FileStream(schemaPath, FileMode.Create, FileAccess.Write))
+        using (var writer = new BinaryWriter(fs))
+        {
+            writer.Write(metadata.TableName);
+            writer.Write(metadata.RecordSize);
+            writer.Write(metadata.RecordCount);
+            writer.Write(metadata.Columns.Count);
+
+            foreach (var col in metadata.Columns)
+            {
+                writer.Write(col.Name);
+                writer.Write((int)col.Type);
+                writer.Write(col.MaxStringLength);
+                writer.Write(col.DefaultValue ?? string.Empty);
+                writer.Write(col.ByteOffset);
+                writer.Write(col.FixedByteSize);
+            }
+        }
+    }
+
+    private void HandleGetRow(CommandParser.GetRowResult result)
+    {
+        TableMetadata metadata = LoadTableSchema(result.TableName);
+        string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+
+        if (!File.Exists(dataPath)) throw new Exception("Data file missing.");
+
+        // Принтиране на хедърите на таблицата
+        foreach (var col in metadata.Columns)
+        {
+            Console.Write(StringHelper.PadRight(col.Name, 20));
+        }
+        Console.WriteLine();
+        Console.WriteLine(StringHelper.PadRight("", metadata.Columns.Count * 20));
+
+        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Read))
+        using (var reader = new BinaryReader(fs))
+        {
+            foreach (int rowIndex in result.RowIndices)
+            {
+                if (rowIndex < 1 || rowIndex > metadata.RecordCount)
+                {
+                    Console.WriteLine($"(Row {rowIndex} out of bounds)");
+                    continue;
+                }
+
+                // Изчисляване на отместването (ROW 1 е на индекс 0)
+                long offset = (long)(rowIndex - 1) * metadata.RecordSize;
+                fs.Seek(offset, SeekOrigin.Begin);
+
+                // Четем целия запис в малък буфер
+                byte[] recordBuffer = reader.ReadBytes(metadata.RecordSize);
+
+                // Проверка на статус байта (първият байт)
+                if (recordBuffer[0] == 0)
+                {
+                    Console.WriteLine($"(Row {rowIndex} is deleted)");
+                    continue;
+                }
+
+                // Десериализация на всяка колона от буфера
+                foreach (var col in metadata.Columns)
+                {
+                    string valueStr = "";
+
+                    if (col.Type == ColumnType.INT)
+                    {
+                        valueStr = BitConverter.ToInt32(recordBuffer, col.ByteOffset).ToString();
+                    }
+                    else if (col.Type == ColumnType.DATE)
+                    {
+                        long ticks = BitConverter.ToInt64(recordBuffer, col.ByteOffset);
+                        DateTime dt = new DateTime(ticks);
+                        valueStr = dt.ToString("dd.MM.yyyy");
+                    }
+                    else if (col.Type == ColumnType.STRING)
+                    {
+                        // Четем фиксирания брой байтове и махаме нулите в края (null-terminators)
+                        valueStr = System.Text.Encoding.UTF8.GetString(recordBuffer, col.ByteOffset, col.MaxStringLength);
+
+                        // Намираме първата нула, за да отрежем излишното запълване
+                        int nullIndex = StringHelper.IndexOf(valueStr, '\0');
+                        if (nullIndex != -1) valueStr = StringHelper.Substring(valueStr, 0, nullIndex);
+                    }
+
+                    Console.Write(StringHelper.PadRight(valueStr, 20));
+                }
+                Console.WriteLine();
+            }
         }
     }
 

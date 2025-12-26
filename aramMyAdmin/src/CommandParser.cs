@@ -3,10 +3,132 @@ using System.Collections.Generic;
 
 public static class CommandParser
 {
+    public struct GetRowResult
+    {
+        public string TableName;
+        public int[] RowIndices;
+    }
     public struct CreateTableResult
     {
         public string TableName;
         public List<ColumnDefinition> ColumnDefinitions;
+    }
+
+    public struct InsertResult
+    {
+        public string TableName;
+        public string[] Columns;
+        public string[] Values;
+    }
+
+    public static GetRowResult ParseGetRow(string commandLine)
+    {
+        string content = StringHelper.Trim(StringHelper.Substring(commandLine, 7, commandLine.Length - 7));
+
+        int fromIndex = -1;
+        string upper = StringHelper.ToUpper(content);
+        for (int i = 0; i < upper.Length; i++)
+        {
+            if (StringHelper.CheckSubstring(upper, i, "FROM"))
+            {
+                fromIndex = i;
+                break;
+            }
+        }
+
+        if (fromIndex == -1) {}//TODO: Error handling for missing FROM
+
+        string rowsPart = StringHelper.Trim(StringHelper.Substring(content, 0, fromIndex));
+        string[] rowParts = StringHelper.Split(rowsPart, ',');
+        int[] indices = new int[rowParts.Length];
+        for (int i = 0; i < rowParts.Length; i++)
+        {
+            indices[i] = StringHelper.ParseInt(StringHelper.Trim(rowParts[i]));
+        }
+
+        string tableName = StringHelper.Trim(StringHelper.Substring(content, fromIndex + "FROM".Length, content.Length - (fromIndex + "FROM".Length)));
+        return new GetRowResult
+        {
+            TableName = tableName,
+            RowIndices = indices
+        };
+    }
+
+    public static InsertResult ParseInsert(string commandLine)
+    {
+        string commandPart = StringHelper.Substring(commandLine, "INSERT INTO".Length, commandLine.Length - "INSERT INTO".Length);
+        string content = StringHelper.Trim(commandPart);
+
+        int valuesIndex = -1;
+        for (int i = 0; i < content.Length; i++)
+        {
+            if ((content[i] == 'V' || content[i] == 'v') && StringHelper.CheckSubstring(content, i, "VALUES"))
+            {
+                valuesIndex = i;
+                break;
+            }
+        }
+        if (valuesIndex == -1)
+        {
+            //TODO: Error handling
+        }
+
+        string headerPart = StringHelper.Trim(StringHelper.Substring(content, 0, valuesIndex));
+        int valuesPartStart = valuesIndex + "VALUES".Length;
+        string valuesPart = StringHelper.Trim(StringHelper.Substring(content, valuesPartStart, content.Length - valuesPartStart));
+
+        int headerBracketOpen = StringHelper.IndexOf(headerPart, '(');
+        int headerBracketClose = StringHelper.IndexOf(headerPart, ')');
+        if (headerBracketOpen == -1 || headerBracketClose == -1)
+        {
+            //TODO: Error handling
+        }
+
+        string tableName = StringHelper.Trim(StringHelper.Substring(headerPart, 0, headerBracketOpen));
+
+        int colsLenght = headerBracketClose - headerBracketOpen - 1;
+        string colsContent = StringHelper.Substring(headerPart, headerBracketOpen + 1, colsLenght);
+
+        string[] rawCols = StringHelper.Split(colsContent, ',');
+        string[] cleanCols = new string[rawCols.Length];
+        for (int i = 0; i < rawCols.Length; i++)
+        {
+            cleanCols[i] = StringHelper.Trim(rawCols[i]);
+        }
+
+        int valuesBracketOpen = StringHelper.IndexOf(valuesPart, '(');
+        int valuesBracketClose = StringHelper.IndexOf(valuesPart, ')');
+        if (valuesBracketOpen == -1 || valuesBracketClose == -1)
+        {
+            //TODO: Error handling
+        }
+
+        int valsLength = valuesBracketClose - valuesBracketOpen - 1;
+        string valsContent = StringHelper.Substring(valuesPart, valuesBracketOpen + 1, valsLength);
+
+        string[] rawVals = StringHelper.Split(valsContent, ',');
+        string[] cleanVals = new string[rawVals.Length];
+
+        for(int i = 0; i < rawVals.Length; i++)
+        {
+            string val = StringHelper.Trim(rawVals[i]);
+            if (val.Length >= 2 && val[0] == '\'' && val[val.Length - 1] == '\'')
+            {
+                val = StringHelper.Substring(val, 1, val.Length - 2);
+            }
+            cleanVals[i] = val;
+        }
+        if (cleanCols.Length != cleanVals.Length)
+        {
+            throw new ArgumentException($"Error: Column count ({cleanCols.Length}) does not match Value count ({cleanVals.Length}).");
+        }
+
+        return new InsertResult
+        {
+            TableName = tableName,
+            Columns = cleanCols,
+            Values = cleanVals
+        };
     }
 
     public static CreateTableResult ParseCreateTable(string commandLine)
