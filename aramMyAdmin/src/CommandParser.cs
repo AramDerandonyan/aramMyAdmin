@@ -4,10 +4,21 @@ using Microsoft.VisualBasic.FileIO;
 
 public static class CommandParser
 {
+    public struct SelectResult
+    {
+        public string TableName;
+        public string[] SelectedColumns;
+        public string WhereClause;
+        public bool SelectAll;
+        public string OrderByColumn;
+        public bool IsDistinct;
+    }
     public struct DeleteResult
     {
         public string TableName;
         public int[] RowIndices;
+        public string WhereClause;
+        public bool IsWhereDelete;
     }
     public struct GetRowResult
     {
@@ -27,21 +38,87 @@ public static class CommandParser
         public string[] Values;
     }
 
+    public static SelectResult ParseSelect(string commandLine)
+    {
+        string upper = StringHelper.ToUpper(commandLine);
+
+        // 1. Check for DISTINCT
+        bool isDistinct = false;
+        int selectIdx = 6; // "SELECT".Length
+                           // We look at the start to see if DISTINCT follows SELECT
+                           // A simple check: does the command start with "SELECT DISTINCT"?
+        if (StringHelper.StartsWith(upper, "SELECT DISTINCT"))
+        {
+            isDistinct = true;
+            selectIdx = 15; // "SELECT DISTINCT".Length
+        }
+
+        // 2. Find Keywords Indices
+        int fromIdx = -1;
+        for (int i = 0; i <= upper.Length - 4; i++)
+            if (StringHelper.CheckSubstring(upper, i, " FROM ")) { fromIdx = i; break; } // Check with spaces
+
+        int whereIdx = -1;
+        for (int i = 0; i <= upper.Length - 5; i++)
+            if (StringHelper.CheckSubstring(upper, i, " WHERE ")) { whereIdx = i; break; }
+
+        int orderIdx = -1;
+        for (int i = 0; i <= upper.Length - 8; i++)
+            if (StringHelper.CheckSubstring(upper, i, " ORDER BY ")) { orderIdx = i; break; }
+
+        if (fromIdx == -1) throw new ArgumentException("Syntax Error: Missing FROM.");
+
+        // 3. Extract Columns
+        // content between SELECT (or DISTINCT) and FROM
+        string colsPart = StringHelper.Trim(StringHelper.Substring(commandLine, selectIdx, fromIdx - selectIdx));
+        bool selectAll = (colsPart == "*");
+        string[] selectedCols = null;
+
+        if (!selectAll)
+        {
+            string[] raw = StringHelper.Split(colsPart, ',');
+            selectedCols = new string[raw.Length];
+            for (int i = 0; i < raw.Length; i++) selectedCols[i] = StringHelper.Trim(raw[i]);
+        }
+
+        // 4. Extract Table Name
+        // Table is between FROM and (WHERE or ORDER BY or END)
+        int tableEnd = commandLine.Length;
+        if (whereIdx != -1) tableEnd = whereIdx;
+        else if (orderIdx != -1) tableEnd = orderIdx;
+
+        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, fromIdx + 5, tableEnd - (fromIdx + 5))); // +5 for " FROM"
+
+        // 5. Extract WHERE
+        string whereClause = "";
+        if (whereIdx != -1)
+        {
+            int whereEnd = (orderIdx != -1) ? orderIdx : commandLine.Length;
+            whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereIdx + 6, whereEnd - (whereIdx + 6))); // +6 for " WHERE"
+        }
+
+        // 6. Extract ORDER BY
+        string orderBy = "";
+        if (orderIdx != -1)
+        {
+            orderBy = StringHelper.Trim(StringHelper.Substring(commandLine, orderIdx + 9, commandLine.Length - (orderIdx + 9)));
+        }
+
+        return new SelectResult
+        {
+            TableName = tableName,
+            SelectedColumns = selectedCols,
+            WhereClause = whereClause,
+            SelectAll = selectAll,
+            OrderByColumn = orderBy,
+            IsDistinct = isDistinct
+        };
+    }
     public static DeleteResult ParseDelete(string commandLine)
     {
         string upper = StringHelper.ToUpper(commandLine);
-        int rowIndex = -1;
 
-        for (int i = 0; i < upper.Length - 3; i++)
-        {
-            if (StringHelper.CheckSubstring(upper, i, "ROW"))
-            {
-                rowIndex = i;
-                break;
-            }
-        }
-        if (rowIndex == -1) { } //TO-DO: Missing Row keyword handling
-
+        // 1. Намираме "FROM"
         int fromIndex = -1;
         for (int i = 0; i <= upper.Length - 4; i++)
         {
@@ -51,31 +128,98 @@ public static class CommandParser
                 break;
             }
         }
-        if (fromIndex == -1) { }//TO-DO: Missing From keyword handling
+        if (fromIndex == -1) throw new ArgumentException("Syntax Error: Missing FROM keyword.");
 
-        int tableStart = fromIndex + 4; // "FROM ".Length
-        int tableLen = rowIndex - tableStart;
-        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
-
-        int rowsStart = rowIndex + 3; // "ROW ".Length
-        int rowsLen = commandLine.Length - rowsStart;
-        string rowsPart = StringHelper.Trim(StringHelper.Substring(commandLine, rowsStart, rowsLen));
-
-        string[] rowParts = StringHelper.Split(rowsPart, ',');
-        int[] indices = new int[rowParts.Length];
-        for (int i = 0; i < rowParts.Length; i++)
+        // 2. Проверяваме за "ROW" (за изтриване по номер)
+        int rowIndex = -1;
+        for (int i = 0; i <= upper.Length - 3; i++)
         {
-            string s = StringHelper.Trim(rowParts[i]);
-            if (s.Length > 0)
+            if (StringHelper.CheckSubstring(upper, i, "ROW"))
             {
-                indices[i] = StringHelper.ParseInt(s);
+                rowIndex = i;
+                break;
             }
         }
-        return new DeleteResult
+
+        // 3. Проверяваме за "WHERE" (за изтриване по условие)
+        int whereIndex = -1;
+        if (rowIndex == -1) // Търсим WHERE само ако няма ROW
         {
-            TableName = tableName,
-            RowIndices = indices
-        };
+            for (int i = 0; i <= upper.Length - 5; i++)
+            {
+                if (StringHelper.CheckSubstring(upper, i, "WHERE"))
+                {
+                    whereIndex = i;
+                    break;
+                }
+            }
+        }
+
+        if (rowIndex == -1 && whereIndex == -1)
+        {
+            throw new ArgumentException("Syntax Error: DELETE command requires ROW or WHERE clause.");
+        }
+
+        string tableName;
+
+        // --- ВАРИАНТ А: DELETE ROW ---
+        if (rowIndex != -1)
+        {
+            // Името е между FROM и ROW
+            int tableStart = fromIndex + 4;
+            int tableLen = rowIndex - tableStart;
+
+            if (tableLen <= 0) throw new ArgumentException("Syntax Error: Table name missing.");
+
+            tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
+
+            // Числата са след ROW
+            int rowsStart = rowIndex + 3;
+            int rowsLen = commandLine.Length - rowsStart;
+            string rowsPart = StringHelper.Trim(StringHelper.Substring(commandLine, rowsStart, rowsLen));
+
+            string[] rowParts = StringHelper.Split(rowsPart, ',');
+            int[] indices = new int[rowParts.Length];
+
+            for (int i = 0; i < rowParts.Length; i++)
+            {
+                string s = StringHelper.Trim(rowParts[i]);
+                if (s.Length > 0)
+                {
+                    indices[i] = StringHelper.ParseInt(s);
+                }
+            }
+
+            return new DeleteResult
+            {
+                TableName = tableName,
+                RowIndices = indices,
+                IsWhereDelete = false
+            };
+        }
+        // --- ВАРИАНТ Б: DELETE WHERE ---
+        else
+        {
+            // Името е между FROM и WHERE
+            int tableStart = fromIndex + 4;
+            int tableLen = whereIndex - tableStart;
+
+            if (tableLen <= 0) throw new ArgumentException("Syntax Error: Table name missing.");
+
+            tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
+
+            // Условието е след WHERE
+            int whereStart = whereIndex + 5;
+            int whereLen = commandLine.Length - whereStart;
+            string whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereStart, whereLen));
+
+            return new DeleteResult
+            {
+                TableName = tableName,
+                WhereClause = whereClause,
+                IsWhereDelete = true
+            };
+        }
     }
 
     public static GetRowResult ParseGetRow(string commandLine)

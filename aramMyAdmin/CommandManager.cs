@@ -49,7 +49,12 @@ public class CommandManager
         {
             var result = CommandParser.ParseDelete(trimmedCommand);
             HandleDelete(result);
-        }      //TODO: else if for other commands
+        }
+        else if (StringHelper.StartsWith(upperCommand, "SELECT"))
+        {
+            var result = CommandParser.ParseSelect(trimmedCommand);
+            HandleSelect(result);
+        }//TODO: else if for other commands
     }
     public void HandleTableInfo(string input)
     {
@@ -140,37 +145,351 @@ public class CommandManager
         }
     }
 
+    // ==================================================================================
+    // 1. CONDITION EVALUATOR (Supports AND, OR, NOT, Brackets)
+    // ==================================================================================
+    private bool EvaluateRecursively(byte[] recordBuffer, TableMetadata metadata, string expression)
+    {
+        string expr = StringHelper.Trim(expression);
+        if (string.IsNullOrEmpty(expr)) return true;
+
+        // 1. Handle OR (Lowest precedence, split first)
+        int orIndex = FindSplitIndex(expr, " OR ");
+        if (orIndex != -1)
+        {
+            string left = StringHelper.Substring(expr, 0, orIndex);
+            string right = StringHelper.Substring(expr, orIndex + 4, expr.Length - (orIndex + 4));
+            return EvaluateRecursively(recordBuffer, metadata, left) || EvaluateRecursively(recordBuffer, metadata, right);
+        }
+
+        // 2. Handle AND
+        int andIndex = FindSplitIndex(expr, " AND ");
+        if (andIndex != -1)
+        {
+            string left = StringHelper.Substring(expr, 0, andIndex);
+            string right = StringHelper.Substring(expr, andIndex + 5, expr.Length - (andIndex + 5));
+            return EvaluateRecursively(recordBuffer, metadata, left) && EvaluateRecursively(recordBuffer, metadata, right);
+        }
+
+        // 3. Handle NOT
+        if (StringHelper.StartsWith(StringHelper.ToUpper(expr), "NOT "))
+        {
+            string inner = StringHelper.Substring(expr, 4, expr.Length - 4);
+            return !EvaluateRecursively(recordBuffer, metadata, inner);
+        }
+
+        // 4. Handle Brackets (...)
+        if (expr.Length >= 2 && expr[0] == '(' && expr[expr.Length - 1] == ')')
+        {
+            string inner = StringHelper.Substring(expr, 1, expr.Length - 2);
+            return EvaluateRecursively(recordBuffer, metadata, inner);
+        }
+
+        // 5. Atomic Comparison (Col op Val)
+        return EvaluateSimpleComparison(recordBuffer, metadata, expr);
+    }
+
+    private int FindSplitIndex(string expr, string separator)
+    {
+        string upper = StringHelper.ToUpper(expr);
+        string upperSep = StringHelper.ToUpper(separator);
+        int depth = 0;
+
+        for (int i = 0; i <= expr.Length - separator.Length; i++)
+        {
+            if (expr[i] == '(') depth++;
+            else if (expr[i] == ')') depth--;
+            else if (depth == 0)
+            {
+                if (StringHelper.CheckSubstring(upper, i, upperSep)) return i;
+            }
+        }
+        return -1;
+    }
+
+    private bool EvaluateSimpleComparison(byte[] recordBuffer, TableMetadata metadata, string condition)
+    {
+        string[] ops = new string[] { "<>", ">=", "<=", "=", ">", "<" };
+        string op = "";
+        int opIndex = -1;
+
+        foreach (string o in ops)
+        {
+            for (int i = 0; i < condition.Length; i++)
+            {
+                if (StringHelper.CheckSubstring(condition, i, o))
+                {
+                    op = o;
+                    opIndex = i;
+                    break;
+                }
+            }
+            if (opIndex != -1) break;
+        }
+
+        if (opIndex == -1) return false;
+
+        string colName = StringHelper.Trim(StringHelper.Substring(condition, 0, opIndex));
+        string valStr = StringHelper.Trim(StringHelper.Substring(condition, opIndex + op.Length, condition.Length - (opIndex + op.Length)));
+
+        if (valStr.Length >= 2 && valStr[0] == '\'' && valStr[valStr.Length - 1] == '\'')
+            valStr = StringHelper.Substring(valStr, 1, valStr.Length - 2);
+
+        ColumnDefinition col = null;
+        foreach (var c in metadata.Columns)
+        {
+            if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(colName)))
+            {
+                col = c;
+                break;
+            }
+        }
+        if (col == null) return false;
+
+        if (col.Type == ColumnType.INT)
+        {
+            int actual = BitConverter.ToInt32(recordBuffer, col.ByteOffset);
+            int target = StringHelper.ParseInt(valStr);
+            if (op == "=") return actual == target;
+            if (op == "<>") return actual != target;
+            if (op == ">") return actual > target;
+            if (op == "<") return actual < target;
+            if (op == ">=") return actual >= target;
+            if (op == "<=") return actual <= target;
+        }
+        else if (col.Type == ColumnType.DATE)
+        {
+            long actual = BitConverter.ToInt64(recordBuffer, col.ByteOffset);
+            long target = StringHelper.ParseDate(valStr);
+            if (op == "=") return actual == target;
+            if (op == "<>") return actual != target;
+            if (op == ">") return actual > target;
+            if (op == "<") return actual < target;
+            if (op == ">=") return actual >= target;
+            if (op == "<=") return actual <= target;
+        }
+        else if (col.Type == ColumnType.STRING)
+        {
+            string actual = System.Text.Encoding.UTF8.GetString(recordBuffer, col.ByteOffset, col.MaxStringLength);
+            int nullIdx = StringHelper.IndexOf(actual, '\0');
+            if (nullIdx != -1) actual = StringHelper.Substring(actual, 0, nullIdx);
+
+            int compare = string.Compare(actual, valStr, StringComparison.OrdinalIgnoreCase);
+            if (op == "=") return compare == 0;
+            if (op == "<>") return compare != 0;
+            if (op == ">") return compare > 0;
+            if (op == "<") return compare < 0;
+        }
+
+        return false;
+    }
+
+
     private void HandleDelete(CommandParser.DeleteResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
         string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
         string freeListPath = Path.Combine(DB_ROOT, metadata.TableName, $"free_list.{FREE_LIST_EXTENSION}");
 
-        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.ReadWrite))
-        using (var freeListFs = new FileStream(freeListPath, FileMode.Append, FileAccess.Write))
-        using (var freeListWriter = new BinaryWriter(freeListFs))
+        using (var fsData = new FileStream(dataPath, FileMode.Open, FileAccess.ReadWrite))
+        using (var fsFree = new FileStream(freeListPath, FileMode.Append, FileAccess.Write))
+        using (var freeWriter = new BinaryWriter(fsFree))
         {
-            foreach (int rowIndex in result.RowIndices)
+            // CASE 1: Delete specific rows (ROW 1, 2)
+            if (!result.IsWhereDelete)
             {
-                if (rowIndex < 1 || rowIndex > metadata.RecordCount) continue;
+                foreach (int rowIndex in result.RowIndices)
+                {
+                    if (rowIndex < 1 || rowIndex > metadata.RecordCount) continue;
 
-                long offset = (long)(rowIndex - 1) * metadata.RecordSize;
+                    long offset = (long)(rowIndex - 1) * metadata.RecordSize;
 
-                // 1. Проверяваме дали вече не е изтрит
-                fs.Seek(offset, SeekOrigin.Begin);
-                int status = fs.ReadByte();
-                if (status == 0) continue; // Вече е изтрит
+                    // Check if already deleted
+                    fsData.Seek(offset, SeekOrigin.Begin);
+                    int status = fsData.ReadByte();
+                    if (status == 0) continue;
 
-                // 2. Маркираме като изтрит (Статус 0)
-                fs.Seek(offset, SeekOrigin.Begin);
-                fs.WriteByte(0);
+                    // Mark deleted
+                    fsData.Seek(offset, SeekOrigin.Begin);
+                    fsData.WriteByte(0);
 
-                // 3. Добавяме отместването в Free List
-                freeListWriter.Write(offset);
+                    // Add to free list
+                    freeWriter.Write(offset);
 
-                Console.WriteLine($"Row {rowIndex} deleted.");
+                    Console.WriteLine($"Row {rowIndex} deleted.");
+                }
+            }
+            // CASE 2: Delete by WHERE clause
+            else
+            {
+                byte[] buffer = new byte[metadata.RecordSize];
+                long currentOffset = 0;
+                int deletedCount = 0;
+
+                // Scan entire file
+                while (fsData.Read(buffer, 0, buffer.Length) == buffer.Length)
+                {
+                    if (buffer[0] != 0) // Only check active records
+                    {
+                        if (EvaluateRecursively(buffer, metadata, result.WhereClause))
+                        {
+                            // We found a match! Go back and mark as deleted.
+                            long writePos = currentOffset;
+                            long currentPos = fsData.Position; // Save where we are
+
+                            fsData.Seek(writePos, SeekOrigin.Begin);
+                            fsData.WriteByte(0); // Status 0
+
+                            freeWriter.Write(writePos); // Add to free list
+
+                            fsData.Seek(currentPos, SeekOrigin.Begin); // Restore position
+                            deletedCount++;
+                        }
+                    }
+                    currentOffset += metadata.RecordSize;
+                }
+                Console.WriteLine($"Deleted {deletedCount} records matching condition.");
             }
         }
+    }
+
+    private void HandleSelect(CommandParser.SelectResult result)
+    {
+        TableMetadata metadata = LoadTableSchema(result.TableName);
+        string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+
+        if (!File.Exists(dataPath)) { Console.WriteLine("Table empty."); return; }
+
+        // 1. Determine columns to display
+        List<ColumnDefinition> displayCols = new List<ColumnDefinition>();
+        if (result.SelectAll)
+        {
+            displayCols = metadata.Columns;
+        }
+        else
+        {
+            foreach (string reqName in result.SelectedColumns)
+            {
+                bool found = false;
+                foreach (var c in metadata.Columns)
+                {
+                    if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(reqName)))
+                    {
+                        displayCols.Add(c);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) throw new Exception($"Column '{reqName}' not found.");
+            }
+        }
+
+        // 2. Read and Filter Data
+        List<string[]> results = new List<string[]>();
+
+        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Read))
+        {
+            byte[] buffer = new byte[metadata.RecordSize];
+            while (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
+            {
+                if (buffer[0] == 0) continue; // Skip deleted
+
+                // Apply WHERE clause
+                if (!EvaluateRecursively(buffer, metadata, result.WhereClause)) continue;
+
+                // Extract data
+                string[] rowData = new string[displayCols.Count];
+                for (int i = 0; i < displayCols.Count; i++)
+                {
+                    ColumnDefinition col = displayCols[i];
+                    if (col.Type == ColumnType.INT)
+                        rowData[i] = BitConverter.ToInt32(buffer, col.ByteOffset).ToString();
+                    else if (col.Type == ColumnType.DATE)
+                        rowData[i] = new DateTime(BitConverter.ToInt64(buffer, col.ByteOffset)).ToString("dd.MM.yyyy");
+                    else
+                    {
+                        string s = System.Text.Encoding.UTF8.GetString(buffer, col.ByteOffset, col.MaxStringLength);
+                        int nullIdx = StringHelper.IndexOf(s, '\0');
+                        rowData[i] = (nullIdx != -1) ? StringHelper.Substring(s, 0, nullIdx) : s;
+                    }
+                }
+                results.Add(rowData);
+            }
+        }
+
+        // 3. Apply DISTINCT
+        if (result.IsDistinct)
+        {
+            List<string[]> unique = new List<string[]>();
+            foreach (var row in results)
+            {
+                bool exists = false;
+                foreach (var u in unique)
+                {
+                    bool match = true;
+                    for (int k = 0; k < row.Length; k++) if (row[k] != u[k]) { match = false; break; }
+                    if (match) { exists = true; break; }
+                }
+                if (!exists) unique.Add(row);
+            }
+            results = unique;
+        }
+
+        // 4. Apply ORDER BY (Bubble Sort)
+        if (!string.IsNullOrEmpty(result.OrderByColumn))
+        {
+            int sortIndex = -1;
+            for (int i = 0; i < displayCols.Count; i++)
+            {
+                if (StringHelper.Equals(StringHelper.ToLower(displayCols[i].Name), StringHelper.ToLower(result.OrderByColumn)))
+                {
+                    sortIndex = i;
+                    break;
+                }
+            }
+
+            if (sortIndex != -1)
+            {
+                bool isInt = displayCols[sortIndex].Type == ColumnType.INT;
+                for (int i = 0; i < results.Count - 1; i++)
+                {
+                    for (int j = 0; j < results.Count - i - 1; j++)
+                    {
+                        bool swap = false;
+                        string valA = results[j][sortIndex];
+                        string valB = results[j + 1][sortIndex];
+
+                        if (isInt)
+                        {
+                            if (StringHelper.ParseInt(valA) > StringHelper.ParseInt(valB)) swap = true;
+                        }
+                        else
+                        {
+                            if (string.Compare(valA, valB) > 0) swap = true;
+                        }
+
+                        if (swap)
+                        {
+                            var temp = results[j];
+                            results[j] = results[j + 1];
+                            results[j + 1] = temp;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Print Results
+        Console.WriteLine("--------------------------------------------------");
+        foreach (var c in displayCols) Console.Write(StringHelper.PadRight(c.Name, 20));
+        Console.WriteLine("\n--------------------------------------------------");
+
+        foreach (var row in results)
+        {
+            foreach (string s in row) Console.Write(StringHelper.PadRight(s, 20));
+            Console.WriteLine();
+        }
+        Console.WriteLine($"Total rows: {results.Count}");
     }
 
     private void HandleInsert(CommandParser.InsertResult result)

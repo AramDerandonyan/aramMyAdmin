@@ -207,7 +207,7 @@ public static class StringHelper
     }
     public static int ParseInt(string input)
     {
-        if(int.TryParse(input, out int result))
+        if (int.TryParse(input, out int result))
         {
             return result;
         }
@@ -215,14 +215,43 @@ public static class StringHelper
     }
     public static long ParseDate(string input)
     {
-        string[] parts = StringHelper.Split(input, '-');
+        // Try splitting by dot first (common format dd.MM.yyyy)
+        string[] parts = StringHelper.Split(input, '.');
 
-        int date = ParseInt(StringHelper.Trim(parts[0]));
-        int  month = ParseInt(StringHelper.Trim(parts[1]));
-        int year = ParseInt(StringHelper.Trim(parts[2]));
+        // If that didn't work, try splitting by dash (yyyy-MM-dd)
+        if (parts.Length != 3)
+        {
+            parts = StringHelper.Split(input, '-');
+        }
 
+        if (parts.Length != 3)
+        {
+            throw new ArgumentException($"Invalid date format: {input}. Expected dd.MM.yyyy or yyyy-MM-dd");
+        }
 
-        DateTime dt = new DateTime(year, month, date);
+        int p1 = ParseInt(StringHelper.Trim(parts[0]));
+        int p2 = ParseInt(StringHelper.Trim(parts[1]));
+        int p3 = ParseInt(StringHelper.Trim(parts[2]));
+
+        int day, month, year;
+
+        // Detect format based on the size of the first number
+        // If first part is > 1000, assume yyyy-MM-dd
+        if (p1 > 1000)
+        {
+            year = p1;
+            month = p2;
+            day = p3;
+        }
+        else
+        {
+            // Assume dd.MM.yyyy
+            day = p1;
+            month = p2;
+            year = p3;
+        }
+
+        DateTime dt = new DateTime(year, month, day);
         return dt.Ticks;
     }
     public static string PadRight(string input, int totalWidth)
@@ -236,7 +265,7 @@ public static class StringHelper
         char[] padding = new char[paddingNeeded];
         for (int i = 0; i < paddingNeeded; i++)
             padding[i] = ' ';
-        
+
         char[] result = new char[totalWidth];
 
         for (int i = 0; i < input.Length; i++)
