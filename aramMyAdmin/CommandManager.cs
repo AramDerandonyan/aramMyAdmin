@@ -39,12 +39,17 @@ public class CommandManager
         {
             var result = CommandParser.ParseInsert(trimmedCommand);
             HandleInsert(result);
-        } else if (StringHelper.StartsWith(upperCommand, "GET ROW"))
+        }
+        else if (StringHelper.StartsWith(upperCommand, "GET ROW"))
         {
             var result = CommandParser.ParseGetRow(trimmedCommand);
             HandleGetRow(result);
         }
-        //TODO: else if for other commands
+        else if (StringHelper.StartsWith(upperCommand, "DELETE FROM"))
+        {
+            var result = CommandParser.ParseDelete(trimmedCommand);
+            HandleDelete(result);
+        }      //TODO: else if for other commands
     }
     public void HandleTableInfo(string input)
     {
@@ -135,6 +140,39 @@ public class CommandManager
         }
     }
 
+    private void HandleDelete(CommandParser.DeleteResult result)
+    {
+        TableMetadata metadata = LoadTableSchema(result.TableName);
+        string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+        string freeListPath = Path.Combine(DB_ROOT, metadata.TableName, $"free_list.{FREE_LIST_EXTENSION}");
+
+        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.ReadWrite))
+        using (var freeListFs = new FileStream(freeListPath, FileMode.Append, FileAccess.Write))
+        using (var freeListWriter = new BinaryWriter(freeListFs))
+        {
+            foreach (int rowIndex in result.RowIndices)
+            {
+                if (rowIndex < 1 || rowIndex > metadata.RecordCount) continue;
+
+                long offset = (long)(rowIndex - 1) * metadata.RecordSize;
+
+                // 1. Проверяваме дали вече не е изтрит
+                fs.Seek(offset, SeekOrigin.Begin);
+                int status = fs.ReadByte();
+                if (status == 0) continue; // Вече е изтрит
+
+                // 2. Маркираме като изтрит (Статус 0)
+                fs.Seek(offset, SeekOrigin.Begin);
+                fs.WriteByte(0);
+
+                // 3. Добавяме отместването в Free List
+                freeListWriter.Write(offset);
+
+                Console.WriteLine($"Row {rowIndex} deleted.");
+            }
+        }
+    }
+
     private void HandleInsert(CommandParser.InsertResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
@@ -177,7 +215,7 @@ public class CommandManager
             }
             else if (col.Type == ColumnType.DATE)
             {
-                long val = StringHelper.ParseInt(valueToInsert);
+                long val = StringHelper.ParseDate(valueToInsert);
                 fieldBytes = BitConverter.GetBytes(val);
             }
             else if (col.Type == ColumnType.STRING)
@@ -191,17 +229,50 @@ public class CommandManager
             Array.Copy(fieldBytes, 0, recordBuffer, col.ByteOffset, fieldBytes.Length);
         }
         string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+        string freeListPath = Path.Combine(DB_ROOT, metadata.TableName, $"free_list.{FREE_LIST_EXTENSION}");
+
+        long targetOffset = -1;
+
+        if (File.Exists(freeListPath))
+        {
+            using (var fsFree = new FileStream(freeListPath, FileMode.Open, FileAccess.ReadWrite))
+            {
+                if (fsFree.Length >= 8) // Един long (offset) е 8 байта
+                {
+                    // Взимаме последния записан офсет (в края на файла)
+                    fsFree.Seek(-8, SeekOrigin.End);
+                    byte[] offsetBytes = new byte[8];
+                    fsFree.Read(offsetBytes, 0, 8);
+                    targetOffset = BitConverter.ToInt64(offsetBytes, 0);
+
+                    // Скъсяваме файла с 8 байта, за да премахнем използвания офсет
+                    fsFree.SetLength(fsFree.Length - 8);
+                }
+            }
+        }
 
         using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Write))
         {
-            fs.Seek(0, SeekOrigin.End);
+            if (targetOffset != -1)
+            {
+                // Пишем върху изтрит ред
+                fs.Seek(targetOffset, SeekOrigin.Begin);
+            }
+            else
+            {
+                // Няма изтрити редове, пишем в края на файла
+                fs.Seek(0, SeekOrigin.End);
+            }
             fs.Write(recordBuffer, 0, recordBuffer.Length);
         }
 
-        metadata.RecordCount++;
-        UpdateMetadataRecordCount(metadata);
+        if (targetOffset == -1)
+        {
+            metadata.RecordCount++;
+            UpdateMetadataRecordCount(metadata);
+        }
 
-        Console.WriteLine($"Inserted record into table '{metadata.TableName}'.");
+        Console.WriteLine($"Inserted record into table '{metadata.TableName}'" + (targetOffset != -1 ? " (reused deleted space)." : "."));
     }
     private void UpdateMetadataRecordCount(TableMetadata metadata)
     {

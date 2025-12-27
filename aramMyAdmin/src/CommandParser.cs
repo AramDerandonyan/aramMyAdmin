@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.VisualBasic.FileIO;
 
 public static class CommandParser
 {
+    public struct DeleteResult
+    {
+        public string TableName;
+        public int[] RowIndices;
+    }
     public struct GetRowResult
     {
         public string TableName;
@@ -21,6 +27,57 @@ public static class CommandParser
         public string[] Values;
     }
 
+    public static DeleteResult ParseDelete(string commandLine)
+    {
+        string upper = StringHelper.ToUpper(commandLine);
+        int rowIndex = -1;
+
+        for (int i = 0; i < upper.Length - 3; i++)
+        {
+            if (StringHelper.CheckSubstring(upper, i, "ROW"))
+            {
+                rowIndex = i;
+                break;
+            }
+        }
+        if (rowIndex == -1) { } //TO-DO: Missing Row keyword handling
+
+        int fromIndex = -1;
+        for (int i = 0; i <= upper.Length - 4; i++)
+        {
+            if (StringHelper.CheckSubstring(upper, i, "FROM"))
+            {
+                fromIndex = i;
+                break;
+            }
+        }
+        if (fromIndex == -1) { }//TO-DO: Missing From keyword handling
+
+        int tableStart = fromIndex + 4; // "FROM ".Length
+        int tableLen = rowIndex - tableStart;
+        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
+
+        int rowsStart = rowIndex + 3; // "ROW ".Length
+        int rowsLen = commandLine.Length - rowsStart;
+        string rowsPart = StringHelper.Trim(StringHelper.Substring(commandLine, rowsStart, rowsLen));
+
+        string[] rowParts = StringHelper.Split(rowsPart, ',');
+        int[] indices = new int[rowParts.Length];
+        for (int i = 0; i < rowParts.Length; i++)
+        {
+            string s = StringHelper.Trim(rowParts[i]);
+            if (s.Length > 0)
+            {
+                indices[i] = StringHelper.ParseInt(s);
+            }
+        }
+        return new DeleteResult
+        {
+            TableName = tableName,
+            RowIndices = indices
+        };
+    }
+
     public static GetRowResult ParseGetRow(string commandLine)
     {
         string content = StringHelper.Trim(StringHelper.Substring(commandLine, 7, commandLine.Length - 7));
@@ -36,7 +93,7 @@ public static class CommandParser
             }
         }
 
-        if (fromIndex == -1) {}//TODO: Error handling for missing FROM
+        if (fromIndex == -1) { }//TODO: Error handling for missing FROM
 
         string rowsPart = StringHelper.Trim(StringHelper.Substring(content, 0, fromIndex));
         string[] rowParts = StringHelper.Split(rowsPart, ',');
@@ -109,7 +166,7 @@ public static class CommandParser
         string[] rawVals = StringHelper.Split(valsContent, ',');
         string[] cleanVals = new string[rawVals.Length];
 
-        for(int i = 0; i < rawVals.Length; i++)
+        for (int i = 0; i < rawVals.Length; i++)
         {
             string val = StringHelper.Trim(rawVals[i]);
             if (val.Length >= 2 && val[0] == '\'' && val[val.Length - 1] == '\'')
@@ -171,8 +228,8 @@ public static class CommandParser
             throw new ArgumentException("Syntax Error: Missing closing parenthesis in CREATE TABLE command.");
         }
 
-    int columnsLength = bracketClose - bracketOpen - 1;
-    string columnsString = StringHelper.Trim(StringHelper.Substring(content, bracketOpen + 1, columnsLength));
+        int columnsLength = bracketClose - bracketOpen - 1;
+        string columnsString = StringHelper.Trim(StringHelper.Substring(content, bracketOpen + 1, columnsLength));
 
         List<ColumnDefinition> columnDefs = ParseColumnDefinitions(columnsString);
 
@@ -193,19 +250,19 @@ public static class CommandParser
         {
             string currentPart = StringHelper.Trim(part);
             // Пропускане на празните части, оставени от CustomSplit при последователни запетаи
-            if (currentPart.Length == 0) continue; 
+            if (currentPart.Length == 0) continue;
 
             columnDefs.Add(ParseSingleColumn(currentPart));
         }
 
         if (columnDefs.Count == 0)
         {
-             throw new ArgumentException("Syntax Error: CREATE TABLE must define at least one column.");
+            throw new ArgumentException("Syntax Error: CREATE TABLE must define at least one column.");
         }
 
         return columnDefs;
     }
-    
+
     private static ColumnDefinition ParseSingleColumn(string columnString)
     {
         var def = new ColumnDefinition();
@@ -216,10 +273,10 @@ public static class CommandParser
         {
             throw new ArgumentException($"Syntax Error: Missing colon (:) separator in column definition: {columnString}");
         }
-    
-        
+
+
         def.Name = StringHelper.Trim(parts[0]);
-        
+
         string typeAndDefault = StringHelper.Trim(StringHelper.CombineParts(parts, 1));
 
         string typeString;
@@ -244,7 +301,7 @@ public static class CommandParser
 
             typeString = typePart;
 
-            
+
 
             int valueStartIndex = defaultIndex + "default".Length;
 
@@ -258,7 +315,7 @@ public static class CommandParser
 
             string defaultValuePart = StringHelper.Trim(StringHelper.Substring(typeAndDefault, valueStartIndex, typeAndDefault.Length - valueStartIndex));
 
-            
+
 
             if (defaultValuePart.Length > 1 && defaultValuePart[0] == '\'' && defaultValuePart[defaultValuePart.Length - 1] == '\'')
 
@@ -314,7 +371,7 @@ public static class CommandParser
             if (start != -1 && end != -1 && end > start)
             {
                 string sizeStr = StringHelper.Trim(StringHelper.Substring(lowerType, start + 1, end - start - 1));
-                
+
                 if (int.TryParse(sizeStr, out int size) && size > 0)
                 {
                     def.MaxStringLength = size;
