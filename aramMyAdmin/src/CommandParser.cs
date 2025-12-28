@@ -4,6 +4,16 @@ using Microsoft.VisualBasic.FileIO;
 
 public static class CommandParser
 {
+    public struct DropResult
+    {
+        public string TableName;
+    }
+    public struct CreateIndexResult
+    {
+        public string IndexName;
+        public string TableName;
+        public string ColumnName;
+    }
     public struct SelectResult
     {
         public string TableName;
@@ -38,25 +48,78 @@ public static class CommandParser
         public string[] Values;
     }
 
+    public static DropResult ParseDrop(string commandLine)
+    {
+        string upper = StringHelper.ToUpper(commandLine);
+        
+        int dropIdx = -1;
+        for (int i = 0; i <= upper.Length - 10; i++)
+            if (StringHelper.CheckSubstring(upper, i, "DROP TABLE")) { dropIdx = i; break; }
+
+        if (dropIdx == -1) throw new ArgumentException("Syntax Error: usage DROP TABLE [Name]");
+
+        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, dropIdx + 10, commandLine.Length - (dropIdx + 10)));
+        
+        return new DropResult { TableName = tableName };
+    }
+
+    public static CreateIndexResult ParseCreateIndex(string commandLine)
+    {
+        string upper = StringHelper.ToUpper(commandLine);
+
+        int idxIndex = -1;
+        for (int i = 0; i < upper.Length - 6; i++)
+            if (StringHelper.CheckSubstring(upper, i, " INDEX "))
+            {
+                idxIndex = i; break;
+            }
+
+        int onIndex = -1;
+        for (int i = 0; i < upper.Length - 4; i++)
+            if (StringHelper.CheckSubstring(upper, i, " ON "))
+            {
+                onIndex = i; break;
+            }
+
+        if (idxIndex == -1 || onIndex == -1)
+            throw new ArgumentException("Syntax Error: usage CREATE INDEX Name ON Table(Col)");
+
+        string indexName = StringHelper.Trim(StringHelper.Substring(commandLine, idxIndex + 7, onIndex - (idxIndex + 7)));
+
+        string rest = StringHelper.Trim(StringHelper.Substring(commandLine, onIndex + 4, commandLine.Length - (onIndex + 4)));
+
+        int bracketOpen = StringHelper.IndexOf(rest, '(');
+        int bracketClose = StringHelper.IndexOf(rest, ')');
+
+        if (bracketOpen == -1 || bracketClose == -1)
+            throw new ArgumentException("Syntax Error: Missing brackets for column.");
+
+        string tableName = StringHelper.Trim(StringHelper.Substring(rest, 0, bracketOpen));
+        string colName = StringHelper.Trim(StringHelper.Substring(rest, bracketOpen + 1, bracketClose - bracketOpen - 1));
+
+        return new CreateIndexResult
+        {
+            IndexName = indexName,
+            TableName = tableName,
+            ColumnName = colName
+        };
+    }
+
     public static SelectResult ParseSelect(string commandLine)
     {
         string upper = StringHelper.ToUpper(commandLine);
 
-        // 1. Check for DISTINCT
         bool isDistinct = false;
-        int selectIdx = 6; // "SELECT".Length
-                           // We look at the start to see if DISTINCT follows SELECT
-                           // A simple check: does the command start with "SELECT DISTINCT"?
+        int selectIdx = 6;
         if (StringHelper.StartsWith(upper, "SELECT DISTINCT"))
         {
             isDistinct = true;
-            selectIdx = 15; // "SELECT DISTINCT".Length
+            selectIdx = 15;
         }
 
-        // 2. Find Keywords Indices
         int fromIdx = -1;
         for (int i = 0; i <= upper.Length - 4; i++)
-            if (StringHelper.CheckSubstring(upper, i, " FROM ")) { fromIdx = i; break; } // Check with spaces
+            if (StringHelper.CheckSubstring(upper, i, " FROM ")) { fromIdx = i; break; }
 
         int whereIdx = -1;
         for (int i = 0; i <= upper.Length - 5; i++)
@@ -68,8 +131,6 @@ public static class CommandParser
 
         if (fromIdx == -1) throw new ArgumentException("Syntax Error: Missing FROM.");
 
-        // 3. Extract Columns
-        // content between SELECT (or DISTINCT) and FROM
         string colsPart = StringHelper.Trim(StringHelper.Substring(commandLine, selectIdx, fromIdx - selectIdx));
         bool selectAll = (colsPart == "*");
         string[] selectedCols = null;
@@ -81,23 +142,19 @@ public static class CommandParser
             for (int i = 0; i < raw.Length; i++) selectedCols[i] = StringHelper.Trim(raw[i]);
         }
 
-        // 4. Extract Table Name
-        // Table is between FROM and (WHERE or ORDER BY or END)
         int tableEnd = commandLine.Length;
         if (whereIdx != -1) tableEnd = whereIdx;
         else if (orderIdx != -1) tableEnd = orderIdx;
 
-        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, fromIdx + 5, tableEnd - (fromIdx + 5))); // +5 for " FROM"
+        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, fromIdx + 5, tableEnd - (fromIdx + 5)));
 
-        // 5. Extract WHERE
         string whereClause = "";
         if (whereIdx != -1)
         {
             int whereEnd = (orderIdx != -1) ? orderIdx : commandLine.Length;
-            whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereIdx + 6, whereEnd - (whereIdx + 6))); // +6 for " WHERE"
+            whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereIdx + 6, whereEnd - (whereIdx + 6)));
         }
 
-        // 6. Extract ORDER BY
         string orderBy = "";
         if (orderIdx != -1)
         {
@@ -118,7 +175,6 @@ public static class CommandParser
     {
         string upper = StringHelper.ToUpper(commandLine);
 
-        // 1. Намираме "FROM"
         int fromIndex = -1;
         for (int i = 0; i <= upper.Length - 4; i++)
         {
@@ -130,7 +186,6 @@ public static class CommandParser
         }
         if (fromIndex == -1) throw new ArgumentException("Syntax Error: Missing FROM keyword.");
 
-        // 2. Проверяваме за "ROW" (за изтриване по номер)
         int rowIndex = -1;
         for (int i = 0; i <= upper.Length - 3; i++)
         {
@@ -141,9 +196,8 @@ public static class CommandParser
             }
         }
 
-        // 3. Проверяваме за "WHERE" (за изтриване по условие)
         int whereIndex = -1;
-        if (rowIndex == -1) // Търсим WHERE само ако няма ROW
+        if (rowIndex == -1)
         {
             for (int i = 0; i <= upper.Length - 5; i++)
             {
@@ -162,10 +216,8 @@ public static class CommandParser
 
         string tableName;
 
-        // --- ВАРИАНТ А: DELETE ROW ---
         if (rowIndex != -1)
         {
-            // Името е между FROM и ROW
             int tableStart = fromIndex + 4;
             int tableLen = rowIndex - tableStart;
 
@@ -173,7 +225,6 @@ public static class CommandParser
 
             tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
 
-            // Числата са след ROW
             int rowsStart = rowIndex + 3;
             int rowsLen = commandLine.Length - rowsStart;
             string rowsPart = StringHelper.Trim(StringHelper.Substring(commandLine, rowsStart, rowsLen));
@@ -197,10 +248,8 @@ public static class CommandParser
                 IsWhereDelete = false
             };
         }
-        // --- ВАРИАНТ Б: DELETE WHERE ---
         else
         {
-            // Името е между FROM и WHERE
             int tableStart = fromIndex + 4;
             int tableLen = whereIndex - tableStart;
 
@@ -208,7 +257,6 @@ public static class CommandParser
 
             tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
 
-            // Условието е след WHERE
             int whereStart = whereIndex + 5;
             int whereLen = commandLine.Length - whereStart;
             string whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereStart, whereLen));
@@ -350,8 +398,6 @@ public static class CommandParser
             throw new ArgumentException("Syntax Error: Missing table name.");
         }
 
-        // Намерете съответстващата затваряща скоба, като игнорирате скоби, които са част
-        // от дефиниции на типове (например string(50)). Правим баланс на скобите.
         int bracketClose = -1;
         int depth = 0;
         for (int i = bracketOpen; i < content.Length; i++)
@@ -393,7 +439,6 @@ public static class CommandParser
         foreach (string part in columnParts)
         {
             string currentPart = StringHelper.Trim(part);
-            // Пропускане на празните части, оставени от CustomSplit при последователни запетаи
             if (currentPart.Length == 0) continue;
 
             columnDefs.Add(ParseSingleColumn(currentPart));

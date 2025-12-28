@@ -215,10 +215,8 @@ public static class StringHelper
     }
     public static long ParseDate(string input)
     {
-        // Try splitting by dot first (common format dd.MM.yyyy)
         string[] parts = StringHelper.Split(input, '.');
 
-        // If that didn't work, try splitting by dash (yyyy-MM-dd)
         if (parts.Length != 3)
         {
             parts = StringHelper.Split(input, '-');
@@ -235,8 +233,6 @@ public static class StringHelper
 
         int day, month, year;
 
-        // Detect format based on the size of the first number
-        // If first part is > 1000, assume yyyy-MM-dd
         if (p1 > 1000)
         {
             year = p1;
@@ -245,7 +241,6 @@ public static class StringHelper
         }
         else
         {
-            // Assume dd.MM.yyyy
             day = p1;
             month = p2;
             year = p3;
@@ -292,5 +287,26 @@ public static class StringHelper
             }
         }
         return -1;
+    }
+
+    public static int IndexOf(string input, string pattern)
+    {
+        if (input == null || pattern == null) return -1;
+        if (pattern.Length == 0) return 0;
+        
+        for (int i = 0; i <= input.Length - pattern.Length; i++)
+        {
+            bool match = true;
+            for (int j = 0; j < pattern.Length; j++)
+            {
+                if (input[i + j] != pattern[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return i; 
+        }
+        return -1; 
     }
 }
