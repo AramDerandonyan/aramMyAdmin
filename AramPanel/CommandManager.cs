@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-// Defines the structure for the data returned to the Web API.
 public class SelectResponse
 {
     public List<string> ColumnNames { get; set; } = new List<string>();
@@ -10,7 +9,6 @@ public class SelectResponse
     public string Message { get; set; }
 }
 
-// Manages the core database logic, file operations, hashing, and command execution.
 public class CommandManager
 {
     private const string DB_ROOT = "DB";
@@ -20,7 +18,6 @@ public class CommandManager
     private const int STATUS_BYTE_SIZE = 1;
     private const int INT_SIZE = 4;
     private const int DATE_SIZE = 8;
-    // Size of the checksum hash stored at the end of every record.
     private const int CHECKSUM_SIZE = 4;
 
     public CommandManager()
@@ -28,9 +25,6 @@ public class CommandManager
         if (!Directory.Exists(DB_ROOT)) Directory.CreateDirectory(DB_ROOT);
     }
 
-    // --- PUBLIC METHODS FOR API/WEB SERVER ---
-
-    // Returns a list of all existing table names for the sidebar.
     public List<string> GetTableNames()
     {
         List<string> tables = new List<string>();
@@ -42,7 +36,6 @@ public class CommandManager
         return tables;
     }
 
-    // Creates a new table folder and schema file based on the command.
     public void HandleCreateTable(CommandParser.CreateTableResult result)
     {
         TableMetadata metadata = CalculateSchema(result.TableName, result.ColumnDefinitions);
@@ -50,7 +43,6 @@ public class CommandManager
         Console.WriteLine($"Table '{result.TableName}' created successfully.");
     }
 
-    // Deletes the table folder and all its files from the disk.
     public void HandleDrop(CommandParser.DropResult result)
     {
         string tableDir = Path.Combine(DB_ROOT, result.TableName);
@@ -65,15 +57,13 @@ public class CommandManager
         }
     }
 
-    // Displays technical details about the table size and columns.
     public void HandleTableInfo(CommandParser.TableInfoResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
         Console.WriteLine($"--- Table information for {metadata.TableName} ---");
         Console.WriteLine($"Total Records: {metadata.RecordCount}");
-        // Note: RecordSize now includes the hidden checksum bytes
         Console.WriteLine($"Total Row Size: {metadata.RecordSize} bytes (includes {CHECKSUM_SIZE} bytes checksum)");
-        
+
         long dataFileSize = (long)metadata.RecordCount * metadata.RecordSize;
         Console.WriteLine($"Data File Size: {dataFileSize} bytes");
         Console.WriteLine("\nColumns:");
@@ -96,7 +86,6 @@ public class CommandManager
         Console.WriteLine("-----------------------------------------------------");
     }
 
-    // Overload for Console usage if needed.
     public void HandleTableInfo(string commandLine)
     {
         string[] parts = StringHelper.Split(commandLine, ' ');
@@ -104,8 +93,6 @@ public class CommandManager
         HandleTableInfo(new CommandParser.TableInfoResult { TableName = parts[1] });
     }
 
-    // --- DATA INTEGRITY: CHECKDB COMMAND ---
-    // Scans the entire table to verify that the stored hash matches the data (detects corruption).
     public void HandleCheckIntegrity(string commandLine)
     {
         string[] parts = StringHelper.Split(commandLine, ' ');
@@ -129,15 +116,12 @@ public class CommandManager
                 while (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
                 {
                     rowIndex++;
-                    if (buffer[0] == 0) continue; // Skip deleted rows
+                    if (buffer[0] == 0) continue;
 
-                    // 1. Read the checksum stored at the very end of the record
                     int storedChecksum = BitConverter.ToInt32(buffer, metadata.RecordSize - CHECKSUM_SIZE);
 
-                    // 2. Re-calculate the checksum from the actual data bytes
                     int calculatedChecksum = CalculateChecksum(buffer, metadata.RecordSize - CHECKSUM_SIZE);
 
-                    // 3. Compare
                     if (storedChecksum != calculatedChecksum)
                     {
                         Console.WriteLine($"[CRITICAL ERROR] Data corruption detected at Row {rowIndex}!");
@@ -161,12 +145,11 @@ public class CommandManager
         }
     }
 
-    // Inserts a new record, calculating and storing its Checksum hash.
     public void HandleInsert(CommandParser.InsertResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
         byte[] recordBuffer = new byte[metadata.RecordSize];
-        recordBuffer[0] = 1; // Mark active
+        recordBuffer[0] = 1;
 
         foreach (var col in metadata.Columns)
         {
@@ -204,15 +187,11 @@ public class CommandManager
             Array.Copy(fieldBytes, 0, recordBuffer, col.ByteOffset, fieldBytes.Length);
         }
 
-        // --- HASHING LOGIC START ---
-        // Calculate hash of the data we just prepared
         int dataLength = metadata.RecordSize - CHECKSUM_SIZE;
         int checksum = CalculateChecksum(recordBuffer, dataLength);
-        
-        // Append the hash to the end of the buffer
+
         byte[] checksumBytes = BitConverter.GetBytes(checksum);
         Array.Copy(checksumBytes, 0, recordBuffer, dataLength, CHECKSUM_SIZE);
-        // --- HASHING LOGIC END ---
 
         string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
         string freeListPath = Path.Combine(DB_ROOT, metadata.TableName, $"free_list.{FREE_LIST_EXTENSION}");
@@ -240,6 +219,15 @@ public class CommandManager
             fs.Write(recordBuffer, 0, recordBuffer.Length);
         }
 
+        foreach (var col in metadata.Columns)
+        {
+            string idxPath = Path.Combine(DB_ROOT, metadata.TableName, $"{col.Name}.idx");
+            if (File.Exists(idxPath))
+            {
+                RebuildIndex(metadata, col);
+            }
+        }
+
         if (targetOffset == -1)
         {
             metadata.RecordCount++;
@@ -249,7 +237,6 @@ public class CommandManager
         Console.WriteLine($"Inserted record into table '{metadata.TableName}'" + (targetOffset != -1 ? " (reused deleted space)." : "."));
     }
 
-    // Deletes records either by physical row index or by logical condition.
     public void HandleDelete(CommandParser.DeleteResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
@@ -267,10 +254,10 @@ public class CommandManager
                     if (rowIndex < 1 || rowIndex > metadata.RecordCount) continue;
                     long offset = (long)(rowIndex - 1) * metadata.RecordSize;
                     fsData.Seek(offset, SeekOrigin.Begin);
-                    if (fsData.ReadByte() == 0) continue; 
+                    if (fsData.ReadByte() == 0) continue;
 
                     fsData.Seek(offset, SeekOrigin.Begin);
-                    fsData.WriteByte(0); 
+                    fsData.WriteByte(0);
                     freeWriter.Write(offset);
                     Console.WriteLine($"Row {rowIndex} deleted.");
                 }
@@ -303,97 +290,59 @@ public class CommandManager
         }
     }
 
-    // Creates an index file to speed up searches on a specific column.
-    public void HandleCreateIndex(CommandParser.CreateIndexResult result)
+    public void HandleGetRow(CommandParser.GetRowResult result)
     {
         TableMetadata metadata = LoadTableSchema(result.TableName);
-        ColumnDefinition targetCol = null;
-        foreach (var c in metadata.Columns)
-        {
-            if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(result.ColumnName)))
-            {
-                targetCol = c; break;
-            }
-        }
-        if (targetCol == null) throw new Exception("Column not found.");
-
-        List<IndexEntry> entries = new List<IndexEntry>();
         string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
 
         using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Read))
         {
             byte[] buffer = new byte[metadata.RecordSize];
-            long currentOffset = 0;
-            while (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
+
+            Console.WriteLine(string.Join("\t", ListHelper.ToStringArray(metadata.Columns.ConvertAll(c => c.Name))));
+
+            foreach (int rowIndex in result.RowIndices)
             {
-                if (buffer[0] == 0) { currentOffset += metadata.RecordSize; continue; }
+                if (rowIndex < 1 || rowIndex > metadata.RecordCount) continue;
 
-                string valStr = "";
-                if (targetCol.Type == ColumnType.INT)
-                    valStr = BitConverter.ToInt32(buffer, targetCol.ByteOffset).ToString();
-                else if (targetCol.Type == ColumnType.DATE)
-                    valStr = BitConverter.ToInt64(buffer, targetCol.ByteOffset).ToString();
-                else
+                long offset = (long)(rowIndex - 1) * metadata.RecordSize;
+
+                fs.Seek(offset, SeekOrigin.Begin);
+                if (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
                 {
-                    valStr = System.Text.Encoding.UTF8.GetString(buffer, targetCol.ByteOffset, targetCol.MaxStringLength);
-                    int nullIdx = StringHelper.IndexOf(valStr, '\0');
-                    if (nullIdx != -1) valStr = StringHelper.Substring(valStr, 0, nullIdx);
-                }
-
-                entries.Add(new IndexEntry { Value = valStr, Offset = currentOffset, Type = targetCol.Type });
-                currentOffset += metadata.RecordSize;
-            }
-        }
-
-        // Basic Bubble Sort implementation for the index.
-        for (int i = 0; i < entries.Count - 1; i++)
-        {
-            for (int j = 0; j < entries.Count - i - 1; j++)
-            {
-                bool swap = false;
-                IndexEntry a = entries[j];
-                IndexEntry b = entries[j + 1];
-
-                if (targetCol.Type == ColumnType.INT || targetCol.Type == ColumnType.DATE)
-                {
-                    if (long.Parse(a.Value) > long.Parse(b.Value)) swap = true;
-                }
-                else
-                {
-                    if (string.Compare(a.Value, b.Value) > 0) swap = true;
-                }
-
-                if (swap)
-                {
-                    var temp = entries[j];
-                    entries[j] = entries[j + 1];
-                    entries[j + 1] = temp;
+                    if (buffer[0] == 0)
+                    {
+                        Console.WriteLine($"Row {rowIndex}: <DELETED>");
+                    }
+                    else
+                    {
+                        string[] rowData = ExtractRowData(buffer, metadata.Columns);
+                        Console.WriteLine(string.Join("\t", rowData));
+                    }
                 }
             }
         }
-
-        string idxPath = Path.Combine(DB_ROOT, metadata.TableName, $"{result.ColumnName}.idx");
-        using (var fs = new FileStream(idxPath, FileMode.Create, FileAccess.Write))
-        using (var w = new BinaryWriter(fs))
-        {
-            foreach (var e in entries)
-            {
-                if (targetCol.Type == ColumnType.INT) w.Write(int.Parse(e.Value));
-                else if (targetCol.Type == ColumnType.DATE) w.Write(long.Parse(e.Value));
-                else
-                {
-                    byte[] sBytes = new byte[targetCol.MaxStringLength];
-                    byte[] raw = System.Text.Encoding.UTF8.GetBytes(e.Value);
-                    Array.Copy(raw, sBytes, Math.Min(raw.Length, sBytes.Length));
-                    w.Write(sBytes);
-                }
-                w.Write(e.Offset);
-            }
-        }
-        Console.WriteLine($"Index created successfully.");
     }
 
-    // Executes a SELECT query and returns the data to the API.
+    public void HandleCreateIndex(CommandParser.CreateIndexResult result)
+    {
+        TableMetadata metadata = LoadTableSchema(result.TableName);
+
+        ColumnDefinition targetCol = null;
+        foreach (var c in metadata.Columns)
+        {
+            if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(result.ColumnName)))
+            {
+                targetCol = c;
+                break;
+            }
+        }
+        if (targetCol == null) throw new Exception("Column not found.");
+
+        RebuildIndex(metadata, targetCol);
+
+        Console.WriteLine($"Index for '{result.ColumnName}' created/rebuilt successfully.");
+    }
     public SelectResponse HandleSelect(CommandParser.SelectResult result)
     {
         SelectResponse response = new SelectResponse();
@@ -419,9 +368,7 @@ public class CommandManager
                     {
                         if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(reqName)))
                         {
-                            displayCols.Add(c);
-                            found = true;
-                            break;
+                            displayCols.Add(c); found = true; break;
                         }
                     }
                     if (!found) throw new Exception($"Column '{reqName}' not found.");
@@ -430,26 +377,41 @@ public class CommandManager
 
             foreach (var c in displayCols) response.ColumnNames.Add(c.Name);
 
-            // Optimization: Use Index if WHERE clause is simple equality.
-            long specificOffset = -1;
+            List<long> specificOffsets = null;
+
             if (!string.IsNullOrEmpty(result.WhereClause) &&
                 StringHelper.IndexOf(result.WhereClause, " AND ") == -1 &&
                 StringHelper.IndexOf(result.WhereClause, " OR ") == -1)
             {
-                int eqIndex = StringHelper.IndexOf(result.WhereClause, '=');
-                if (eqIndex != -1)
+                string[] ops = new string[] { "<=", ">=", "<>", "=", "<", ">" };
+                string foundOp = "";
+                int opIndex = -1;
+
+                foreach (string op in ops)
                 {
-                    string colName = StringHelper.Trim(StringHelper.Substring(result.WhereClause, 0, eqIndex));
-                    string val = StringHelper.Trim(StringHelper.Substring(result.WhereClause, eqIndex + 1, result.WhereClause.Length - (eqIndex + 1)));
+                    int idx = StringHelper.IndexOf(result.WhereClause, op);
+                    if (idx != -1)
+                    {
+                        foundOp = op;
+                        opIndex = idx;
+                        break;
+                    }
+                }
+
+                if (opIndex != -1)
+                {
+                    string colName = StringHelper.Trim(StringHelper.Substring(result.WhereClause, 0, opIndex));
+
+                    string val = StringHelper.Trim(StringHelper.Substring(result.WhereClause, opIndex + foundOp.Length, result.WhereClause.Length - (opIndex + foundOp.Length)));
+
                     if (val.Length >= 2 && val[0] == '\'' && val[val.Length - 1] == '\'')
                         val = StringHelper.Substring(val, 1, val.Length - 2);
 
-                    long found = FindOffsetByIndex(metadata, colName, val);
-                    if (found >= 0) specificOffset = found;
-                    else if (found == -2)
+                    string idxPathTest = Path.Combine(DB_ROOT, metadata.TableName, $"{colName}.idx");
+                    if (File.Exists(idxPathTest))
                     {
-                        response.Message = "Total rows: 0 (Index Lookup)";
-                        return response;
+                        List<long> found = FindOffsetsByIndex(metadata, colName, val, foundOp);
+                        specificOffsets = found;
                     }
                 }
             }
@@ -460,14 +422,23 @@ public class CommandManager
             {
                 byte[] buffer = new byte[metadata.RecordSize];
 
-                if (specificOffset != -1)
+                if (specificOffsets != null)
                 {
-                    fs.Seek(specificOffset, SeekOrigin.Begin);
-                    if (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
+                    if (specificOffsets.Count == 0)
                     {
-                        if (buffer[0] != 0 && EvaluateRecursively(buffer, metadata, result.WhereClause))
+                        response.Message = "Total rows: 0 (Index Lookup)";
+                        return response;
+                    }
+
+                    foreach (long offset in specificOffsets)
+                    {
+                        fs.Seek(offset, SeekOrigin.Begin);
+                        if (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
                         {
-                            results.Add(ExtractRowData(buffer, displayCols));
+                            if (buffer[0] != 0 && EvaluateRecursively(buffer, metadata, result.WhereClause))
+                            {
+                                results.Add(ExtractRowData(buffer, displayCols));
+                            }
                         }
                     }
                 }
@@ -539,7 +510,6 @@ public class CommandManager
 
     // --- HELPERS ---
 
-    // Simple hash function (sum of bytes) to create the Checksum.
     private int CalculateChecksum(byte[] buffer, int dataLength)
     {
         int sum = 0;
@@ -550,7 +520,28 @@ public class CommandManager
         return sum;
     }
 
-    // Loads table schema and enforces case-sensitivity check.
+    public void HandleDropIndex(CommandParser.DropIndexResult result)
+    {
+        string tableDir = Path.Combine(DB_ROOT, result.TableName);
+        if (!Directory.Exists(tableDir))
+        {
+            Console.WriteLine($"Error: Table '{result.TableName}' does not exist.");
+            return;
+        }
+
+        string idxPath = Path.Combine(tableDir, $"{result.IndexName}.idx");
+
+        if (File.Exists(idxPath))
+        {
+            File.Delete(idxPath);
+            Console.WriteLine($"Index '{result.IndexName}' dropped successfully.");
+        }
+        else
+        {
+            Console.WriteLine($"Error: Index '{result.IndexName}' (or column) not found.");
+        }
+    }
+
     public TableMetadata LoadTableSchema(string tableName)
     {
         string tableDir = Path.Combine(DB_ROOT, tableName);
@@ -588,7 +579,6 @@ public class CommandManager
         }
     }
 
-    // Calculates column offsets and ADDS 4 bytes for the Checksum.
     private TableMetadata CalculateSchema(string tableName, List<ColumnDefinition> inputColumns)
     {
         var metadata = new TableMetadata { TableName = tableName };
@@ -610,10 +600,9 @@ public class CommandManager
             currentOffset += col.FixedByteSize;
             metadata.Columns.Add(col);
         }
-        
-        // IMPORTANT: Reserve 4 extra bytes at the end for the Checksum
-        metadata.RecordSize = currentOffset + CHECKSUM_SIZE; 
-        
+
+        metadata.RecordSize = currentOffset + CHECKSUM_SIZE;
+
         metadata.RecordCount = 0;
         return metadata;
     }
@@ -688,17 +677,19 @@ public class CommandManager
         return rowData;
     }
 
-    private long FindOffsetByIndex(TableMetadata metadata, string columnName, string targetValue)
+    private List<long> FindOffsetsByIndex(TableMetadata metadata, string columnName, string targetValue, string op)
     {
+        List<long> resultOffsets = new List<long>();
+
         string indexPath = Path.Combine(DB_ROOT, metadata.TableName, $"{columnName}.idx");
-        if (!File.Exists(indexPath)) return -1;
+        if (!File.Exists(indexPath)) return resultOffsets;
 
         ColumnDefinition column = null;
         foreach (var c in metadata.Columns)
         {
             if (StringHelper.Equals(StringHelper.ToLower(c.Name), StringHelper.ToLower(columnName))) { column = c; break; }
         }
-        if (column == null) return -1;
+        if (column == null) return resultOffsets;
 
         int valueSize = (column.Type == ColumnType.INT) ? 4 : (column.Type == ColumnType.DATE ? 8 : column.MaxStringLength);
         int entrySize = valueSize + 8;
@@ -707,49 +698,152 @@ public class CommandManager
         {
             long left = 0;
             long right = (fs.Length / entrySize) - 1;
+            long boundaryIndex = -1;
 
             while (left <= right)
             {
                 long mid = (left + right) / 2;
                 fs.Seek(mid * entrySize, SeekOrigin.Begin);
-                int compareResult = 0;
 
+                int compareResult = 0;
                 if (column.Type == ColumnType.INT)
                 {
-                    byte[] b = new byte[4];
-                    fs.Read(b, 0, 4);
+                    byte[] b = new byte[4]; fs.Read(b, 0, 4);
                     int val = BitConverter.ToInt32(b, 0);
                     int target = StringHelper.ParseInt(targetValue);
                     if (val < target) compareResult = -1; else if (val > target) compareResult = 1;
                 }
                 else if (column.Type == ColumnType.DATE)
                 {
-                    byte[] b = new byte[8];
-                    fs.Read(b, 0, 8);
+                    byte[] b = new byte[8]; fs.Read(b, 0, 8);
                     long val = BitConverter.ToInt64(b, 0);
                     long target = StringHelper.ParseDate(targetValue);
                     if (val < target) compareResult = -1; else if (val > target) compareResult = 1;
                 }
                 else
                 {
-                    byte[] b = new byte[column.MaxStringLength];
-                    fs.Read(b, 0, b.Length);
+                    byte[] b = new byte[column.MaxStringLength]; fs.Read(b, 0, b.Length);
                     string val = System.Text.Encoding.UTF8.GetString(b);
-                    int nullIdx = StringHelper.IndexOf(val, '\0');
-                    if (nullIdx != -1) val = StringHelper.Substring(val, 0, nullIdx);
+                    int nullIdx = StringHelper.IndexOf(val, '\0'); if (nullIdx != -1) val = StringHelper.Substring(val, 0, nullIdx);
                     compareResult = string.Compare(val, targetValue, StringComparison.OrdinalIgnoreCase);
                 }
 
-                byte[] offBytes = new byte[8];
-                fs.Read(offBytes, 0, 8);
-                long foundOffset = BitConverter.ToInt64(offBytes, 0);
-
-                if (compareResult == 0) return foundOffset;
+                if (compareResult == 0)
+                {
+                    boundaryIndex = mid;
+                    break;
+                }
                 else if (compareResult < 0) left = mid + 1;
                 else right = mid - 1;
             }
+
+            if (boundaryIndex == -1) boundaryIndex = left;
+
+            long totalRecords = fs.Length / entrySize;
+
+            if (op == "<" || op == "<=")
+            {
+                fs.Seek(0, SeekOrigin.Begin);
+                for (long i = 0; i < totalRecords; i++)
+                {
+
+                    long currentPos = fs.Position;
+                    bool matches = CheckCondition(fs, column, targetValue, op);
+
+                    if (matches)
+                    {
+                        fs.Seek(-8, SeekOrigin.Current);
+                        byte[] offBytes = new byte[8]; fs.Read(offBytes, 0, 8);
+                        resultOffsets.Add(BitConverter.ToInt64(offBytes, 0));
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+            else if (op == ">" || op == ">=")
+            {
+                long startScan = (boundaryIndex > 0) ? boundaryIndex - 5 : 0;
+                if (startScan < 0) startScan = 0;
+
+                fs.Seek(startScan * entrySize, SeekOrigin.Begin);
+
+                for (long i = startScan; i < totalRecords; i++)
+                {
+                    bool matches = CheckCondition(fs, column, targetValue, op);
+
+                    if (matches)
+                    {
+                        fs.Seek(-8, SeekOrigin.Current);
+                        byte[] offBytes = new byte[8]; fs.Read(offBytes, 0, 8);
+                        resultOffsets.Add(BitConverter.ToInt64(offBytes, 0));
+                    }
+                }
+            }
+            else if (op == "=")
+            {
+                if (boundaryIndex < totalRecords)
+                {
+                    long start = boundaryIndex;
+                    while (start > 0)
+                    {
+                        fs.Seek((start - 1) * entrySize, SeekOrigin.Begin);
+                        if (!CheckCondition(fs, column, targetValue, "=")) break;
+                        start--;
+                    }
+
+                    fs.Seek(start * entrySize, SeekOrigin.Begin);
+                    while (fs.Position < fs.Length)
+                    {
+                        if (CheckCondition(fs, column, targetValue, "="))
+                        {
+                            fs.Seek(-8, SeekOrigin.Current);
+                            byte[] offBytes = new byte[8]; fs.Read(offBytes, 0, 8);
+                            resultOffsets.Add(BitConverter.ToInt64(offBytes, 0));
+                        }
+                        else break;
+                    }
+                }
+            }
         }
-        return -2;
+        return resultOffsets;
+    }
+
+    private bool CheckCondition(FileStream fs, ColumnDefinition col, string targetStr, string op)
+    {
+        int compare = 0;
+
+        if (col.Type == ColumnType.INT)
+        {
+            byte[] b = new byte[4]; fs.Read(b, 0, 4);
+            int val = BitConverter.ToInt32(b, 0);
+            int target = StringHelper.ParseInt(targetStr);
+            if (val < target) compare = -1; else if (val > target) compare = 1;
+        }
+        else if (col.Type == ColumnType.DATE)
+        {
+            byte[] b = new byte[8]; fs.Read(b, 0, 8);
+            long val = BitConverter.ToInt64(b, 0);
+            long target = StringHelper.ParseDate(targetStr);
+            if (val < target) compare = -1; else if (val > target) compare = 1;
+        }
+        else
+        {
+            byte[] b = new byte[col.MaxStringLength]; fs.Read(b, 0, b.Length);
+            string val = System.Text.Encoding.UTF8.GetString(b);
+            int nullIdx = StringHelper.IndexOf(val, '\0'); if (nullIdx != -1) val = StringHelper.Substring(val, 0, nullIdx);
+            compare = string.Compare(val, targetStr, StringComparison.OrdinalIgnoreCase);
+        }
+
+        fs.Seek(8, SeekOrigin.Current);
+
+        if (op == "=") return compare == 0;
+        if (op == "<") return compare < 0;
+        if (op == ">") return compare > 0;
+        if (op == "<=") return compare <= 0;
+        if (op == ">=") return compare >= 0;
+        return false;
     }
 
     private bool EvaluateRecursively(byte[] recordBuffer, TableMetadata metadata, string expression)
@@ -867,10 +961,56 @@ public class CommandManager
         return false;
     }
 
-    private class IndexEntry
+    private void RebuildIndex(TableMetadata metadata, ColumnDefinition targetCol)
     {
-        public string Value;
-        public long Offset;
-        public ColumnType Type;
+        BinarySearchTree tree = new BinarySearchTree(targetCol.Type);
+        string dataPath = Path.Combine(DB_ROOT, metadata.TableName, $"data.{DATA_EXTENSION}");
+
+        using (var fs = new FileStream(dataPath, FileMode.Open, FileAccess.Read))
+        {
+            byte[] buffer = new byte[metadata.RecordSize];
+            long currentOffset = 0;
+
+            while (fs.Read(buffer, 0, buffer.Length) == buffer.Length)
+            {
+                if (buffer[0] == 0) { currentOffset += metadata.RecordSize; continue; }
+
+                string valStr = "";
+                if (targetCol.Type == ColumnType.INT)
+                    valStr = BitConverter.ToInt32(buffer, targetCol.ByteOffset).ToString();
+                else if (targetCol.Type == ColumnType.DATE)
+                    valStr = BitConverter.ToInt64(buffer, targetCol.ByteOffset).ToString();
+                else
+                {
+                    valStr = System.Text.Encoding.UTF8.GetString(buffer, targetCol.ByteOffset, targetCol.MaxStringLength);
+                    int nullIdx = StringHelper.IndexOf(valStr, '\0');
+                    if (nullIdx != -1) valStr = StringHelper.Substring(valStr, 0, nullIdx);
+                }
+
+                tree.Insert(valStr, currentOffset);
+                currentOffset += metadata.RecordSize;
+            }
+        }
+
+        List<IndexEntry> sortedEntries = tree.GetSortedList();
+
+        string idxPath = Path.Combine(DB_ROOT, metadata.TableName, $"{targetCol.Name}.idx");
+        using (var fs = new FileStream(idxPath, FileMode.Create, FileAccess.Write))
+        using (var w = new BinaryWriter(fs))
+        {
+            foreach (var e in sortedEntries)
+            {
+                if (targetCol.Type == ColumnType.INT) w.Write(int.Parse(e.Value));
+                else if (targetCol.Type == ColumnType.DATE) w.Write(long.Parse(e.Value));
+                else
+                {
+                    byte[] sBytes = new byte[targetCol.MaxStringLength];
+                    byte[] raw = System.Text.Encoding.UTF8.GetBytes(e.Value);
+                    Array.Copy(raw, sBytes, Math.Min(raw.Length, sBytes.Length));
+                    w.Write(sBytes);
+                }
+                w.Write(e.Offset);
+            }
+        }
     }
 }

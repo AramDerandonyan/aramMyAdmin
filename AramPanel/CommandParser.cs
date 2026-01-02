@@ -3,8 +3,6 @@ using System.Collections.Generic;
 
 public static class CommandParser
 {
-    // --- Result Structures ---
-
     public struct DropResult
     {
         public string TableName;
@@ -54,555 +52,428 @@ public static class CommandParser
         public string[] Values;
     }
 
-    // NEW STRUCT FOR TABLE INFO
     public struct TableInfoResult
     {
         public string TableName;
     }
 
-    // --- Parsing Methods ---
+    public struct DropIndexResult
+    {
+        public string IndexName;
+        public string TableName;
+    }
 
     public static DropResult ParseDrop(string commandLine)
     {
-        string upper = StringHelper.ToUpper(commandLine);
-        
-        int dropIdx = -1;
-        for (int i = 0; i <= upper.Length - 10; i++)
-            if (StringHelper.CheckSubstring(upper, i, "DROP TABLE")) { dropIdx = i; break; }
+        List<string> tokens = Tokenize(commandLine);
 
-        if (dropIdx == -1) throw new ArgumentException("Syntax Error: usage DROP TABLE [Name]");
+        if (tokens.Count < 3 || !IsKeyword(tokens[0], "DROP") || !IsKeyword(tokens[1], "TABLE"))
+            throw new ArgumentException("Syntax Error: usage DROP TABLE [Name]");
 
-        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, dropIdx + 10, commandLine.Length - (dropIdx + 10)));
-        
-        return new DropResult { TableName = tableName };
+        return new DropResult { TableName = tokens[2] };
     }
 
-    // NEW PARSER METHOD
     public static TableInfoResult ParseTableInfo(string commandLine)
     {
-        // Expected format: TABLEINFO [TableName]
-        string trimmed = StringHelper.Trim(commandLine);
-        string upper = StringHelper.ToUpper(trimmed);
+        List<string> tokens = Tokenize(commandLine);
 
-        // Basic validation
-        if (!StringHelper.StartsWith(upper, "TABLEINFO")) 
-            throw new ArgumentException("Invalid command.");
-
-        // Extract table name (after "TABLEINFO ")
-        string tableName = StringHelper.Trim(StringHelper.Substring(trimmed, 9, trimmed.Length - 9));
-        
-        if (string.IsNullOrEmpty(tableName)) 
+        if (tokens.Count < 2 || !IsKeyword(tokens[0], "TABLEINFO"))
             throw new ArgumentException("Usage: TABLEINFO [TableName]");
 
-        return new TableInfoResult { TableName = tableName };
+        return new TableInfoResult { TableName = tokens[1] };
     }
 
     public static CreateIndexResult ParseCreateIndex(string commandLine)
     {
-        string upper = StringHelper.ToUpper(commandLine);
+        List<string> tokens = Tokenize(commandLine);
 
-        int idxIndex = -1;
-        for (int i = 0; i < upper.Length - 6; i++)
-            if (StringHelper.CheckSubstring(upper, i, " INDEX "))
-            {
-                idxIndex = i; break;
-            }
-
-        int onIndex = -1;
-        for (int i = 0; i < upper.Length - 4; i++)
-            if (StringHelper.CheckSubstring(upper, i, " ON "))
-            {
-                onIndex = i; break;
-            }
-
-        if (idxIndex == -1 || onIndex == -1)
+        if (tokens.Count < 7 ||
+            !IsKeyword(tokens[0], "CREATE") ||
+            !IsKeyword(tokens[1], "INDEX") ||
+            !IsKeyword(tokens[3], "ON"))
+        {
             throw new ArgumentException("Syntax Error: usage CREATE INDEX Name ON Table(Col)");
+        }
 
-        string indexName = StringHelper.Trim(StringHelper.Substring(commandLine, idxIndex + 7, onIndex - (idxIndex + 7)));
+        string idxName = tokens[2];
+        string tableName = tokens[4];
 
-        string rest = StringHelper.Trim(StringHelper.Substring(commandLine, onIndex + 4, commandLine.Length - (onIndex + 4)));
-
-        int bracketOpen = StringHelper.IndexOf(rest, '(');
-        int bracketClose = StringHelper.IndexOf(rest, ')');
-
-        if (bracketOpen == -1 || bracketClose == -1)
+        if (tokens[5] != "(" || tokens[7] != ")")
             throw new ArgumentException("Syntax Error: Missing brackets for column.");
-
-        string tableName = StringHelper.Trim(StringHelper.Substring(rest, 0, bracketOpen));
-        string colName = StringHelper.Trim(StringHelper.Substring(rest, bracketOpen + 1, bracketClose - bracketOpen - 1));
 
         return new CreateIndexResult
         {
-            IndexName = indexName,
+            IndexName = idxName,
             TableName = tableName,
-            ColumnName = colName
+            ColumnName = tokens[6]
         };
     }
 
     public static SelectResult ParseSelect(string commandLine)
     {
-        string upper = StringHelper.ToUpper(commandLine);
+        List<string> tokens = Tokenize(commandLine);
+
+        if (tokens.Count < 4 || !IsKeyword(tokens[0], "SELECT"))
+            throw new ArgumentException("Syntax Error: usage SELECT ... FROM ...");
 
         bool isDistinct = false;
-        int selectIdx = 6;
-        if (StringHelper.StartsWith(upper, "SELECT DISTINCT"))
+        int currentIdx = 1;
+
+        if (IsKeyword(tokens[currentIdx], "DISTINCT"))
         {
             isDistinct = true;
-            selectIdx = 15;
+            currentIdx++;
         }
 
-        int fromIdx = -1;
-        for (int i = 0; i <= upper.Length - 4; i++)
-            if (StringHelper.CheckSubstring(upper, i, " FROM ")) { fromIdx = i; break; }
+        bool selectAll = false;
+        List<string> cols = new List<string>();
 
-        int whereIdx = -1;
-        for (int i = 0; i <= upper.Length - 5; i++)
-            if (StringHelper.CheckSubstring(upper, i, " WHERE ")) { whereIdx = i; break; }
-
-        int orderIdx = -1;
-        for (int i = 0; i <= upper.Length - 8; i++)
-            if (StringHelper.CheckSubstring(upper, i, " ORDER BY ")) { orderIdx = i; break; }
-
-        if (fromIdx == -1) throw new ArgumentException("Syntax Error: Missing FROM.");
-
-        string colsPart = StringHelper.Trim(StringHelper.Substring(commandLine, selectIdx, fromIdx - selectIdx));
-        bool selectAll = (colsPart == "*");
-        string[] selectedCols = null;
-
-        if (!selectAll)
+        if (tokens[currentIdx] == "*")
         {
-            string[] raw = StringHelper.Split(colsPart, ',');
-            selectedCols = new string[raw.Length];
-            for (int i = 0; i < raw.Length; i++) selectedCols[i] = StringHelper.Trim(raw[i]);
+            selectAll = true;
+            currentIdx++;
+        }
+        else
+        {
+            while (currentIdx < tokens.Count && !IsKeyword(tokens[currentIdx], "FROM"))
+            {
+                if (tokens[currentIdx] != ",") cols.Add(tokens[currentIdx]);
+                currentIdx++;
+            }
         }
 
-        int tableEnd = commandLine.Length;
-        if (whereIdx != -1) tableEnd = whereIdx;
-        else if (orderIdx != -1) tableEnd = orderIdx;
+        if (currentIdx >= tokens.Count || !IsKeyword(tokens[currentIdx], "FROM"))
+            throw new ArgumentException("Syntax Error: Missing FROM clause.");
 
-        string tableName = StringHelper.Trim(StringHelper.Substring(commandLine, fromIdx + 5, tableEnd - (fromIdx + 5)));
+        currentIdx++;
+        if (currentIdx >= tokens.Count) throw new ArgumentException("Syntax Error: Missing Table Name.");
+        string tableName = tokens[currentIdx];
+        currentIdx++;
 
         string whereClause = "";
-        if (whereIdx != -1)
-        {
-            int whereEnd = (orderIdx != -1) ? orderIdx : commandLine.Length;
-            whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereIdx + 6, whereEnd - (whereIdx + 6)));
-        }
-
         string orderBy = "";
-        if (orderIdx != -1)
+
+        while (currentIdx < tokens.Count)
         {
-            orderBy = StringHelper.Trim(StringHelper.Substring(commandLine, orderIdx + 9, commandLine.Length - (orderIdx + 9)));
+            if (IsKeyword(tokens[currentIdx], "WHERE"))
+            {
+                currentIdx++;
+                List<string> whereTokens = new List<string>();
+                while (currentIdx < tokens.Count && !IsKeyword(tokens[currentIdx], "ORDER"))
+                {
+                    whereTokens.Add(tokens[currentIdx]);
+                    currentIdx++;
+                }
+                whereClause = string.Join(" ", whereTokens); 
+            }
+            else if (IsKeyword(tokens[currentIdx], "ORDER"))
+            {
+                currentIdx++;
+                if (currentIdx < tokens.Count && IsKeyword(tokens[currentIdx], "BY"))
+                {
+                    currentIdx++;
+                    if (currentIdx < tokens.Count) orderBy = tokens[currentIdx];
+                }
+                break;
+            }
+            else currentIdx++;
         }
 
         return new SelectResult
         {
             TableName = tableName,
-            SelectedColumns = selectedCols,
-            WhereClause = whereClause,
+            SelectedColumns = selectAll ? null : ListHelper.ToStringArray(cols),
             SelectAll = selectAll,
+            WhereClause = whereClause,
             OrderByColumn = orderBy,
             IsDistinct = isDistinct
         };
     }
+
     public static DeleteResult ParseDelete(string commandLine)
     {
-        string upper = StringHelper.ToUpper(commandLine);
+        List<string> tokens = Tokenize(commandLine);
 
-        int fromIndex = -1;
-        for (int i = 0; i <= upper.Length - 4; i++)
+        if (tokens.Count < 3 || !IsKeyword(tokens[0], "DELETE") || !IsKeyword(tokens[1], "FROM"))
+            throw new ArgumentException("Syntax Error: usage DELETE FROM [Table] ...");
+
+        string tableName = tokens[2];
+        if (tokens.Count < 4) throw new ArgumentException("Incomplete DELETE command.");
+
+        if (IsKeyword(tokens[3], "WHERE"))
         {
-            if (StringHelper.CheckSubstring(upper, i, "FROM"))
-            {
-                fromIndex = i;
-                break;
-            }
+            List<string> whereTokens = new List<string>();
+            for (int i = 4; i < tokens.Count; i++) whereTokens.Add(tokens[i]);
+
+            return new DeleteResult { TableName = tableName, IsWhereDelete = true, WhereClause = string.Join(" ", whereTokens) };
         }
-        if (fromIndex == -1) throw new ArgumentException("Syntax Error: Missing FROM keyword.");
-
-        int rowIndex = -1;
-        for (int i = 0; i <= upper.Length - 3; i++)
+        else if (IsKeyword(tokens[3], "ROW"))
         {
-            if (StringHelper.CheckSubstring(upper, i, "ROW"))
+            List<int> indices = new List<int>();
+            for (int i = 4; i < tokens.Count; i++)
             {
-                rowIndex = i;
-                break;
-            }
-        }
-
-        int whereIndex = -1;
-        if (rowIndex == -1)
-        {
-            for (int i = 0; i <= upper.Length - 5; i++)
-            {
-                if (StringHelper.CheckSubstring(upper, i, "WHERE"))
-                {
-                    whereIndex = i;
-                    break;
-                }
-            }
-        }
-
-        if (rowIndex == -1 && whereIndex == -1)
-        {
-            throw new ArgumentException("Syntax Error: DELETE command requires ROW or WHERE clause.");
-        }
-
-        string tableName;
-
-        if (rowIndex != -1)
-        {
-            int tableStart = fromIndex + 4;
-            int tableLen = rowIndex - tableStart;
-
-            if (tableLen <= 0) throw new ArgumentException("Syntax Error: Table name missing.");
-
-            tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
-
-            int rowsStart = rowIndex + 3;
-            int rowsLen = commandLine.Length - rowsStart;
-            string rowsPart = StringHelper.Trim(StringHelper.Substring(commandLine, rowsStart, rowsLen));
-
-            string[] rowParts = StringHelper.Split(rowsPart, ',');
-            int[] indices = new int[rowParts.Length];
-
-            for (int i = 0; i < rowParts.Length; i++)
-            {
-                string s = StringHelper.Trim(rowParts[i]);
-                if (s.Length > 0)
-                {
-                    indices[i] = StringHelper.ParseInt(s);
-                }
+                if (tokens[i] != ",") indices.Add(StringHelper.ParseInt(tokens[i]));
             }
 
-            return new DeleteResult
-            {
-                TableName = tableName,
-                RowIndices = indices,
-                IsWhereDelete = false
-            };
+            return new DeleteResult { TableName = tableName, IsWhereDelete = false, RowIndices = ListHelper.ToIntArray(indices) }; 
         }
-        else
-        {
-            int tableStart = fromIndex + 4;
-            int tableLen = whereIndex - tableStart;
 
-            if (tableLen <= 0) throw new ArgumentException("Syntax Error: Table name missing.");
-
-            tableName = StringHelper.Trim(StringHelper.Substring(commandLine, tableStart, tableLen));
-
-            int whereStart = whereIndex + 5;
-            int whereLen = commandLine.Length - whereStart;
-            string whereClause = StringHelper.Trim(StringHelper.Substring(commandLine, whereStart, whereLen));
-
-            return new DeleteResult
-            {
-                TableName = tableName,
-                WhereClause = whereClause,
-                IsWhereDelete = true
-            };
-        }
+        throw new ArgumentException("DELETE requires WHERE or ROW.");
     }
 
     public static GetRowResult ParseGetRow(string commandLine)
     {
-        string content = StringHelper.Trim(StringHelper.Substring(commandLine, 7, commandLine.Length - 7));
+        List<string> tokens = Tokenize(commandLine);
+        if (tokens.Count < 4 || !IsKeyword(tokens[0], "GETROW"))
+            throw new ArgumentException("Syntax: GETROW [Table] ROW [ids]");
 
-        int fromIndex = -1;
-        string upper = StringHelper.ToUpper(content);
-        for (int i = 0; i < upper.Length; i++)
+        string tableName = tokens[1];
+        if (!IsKeyword(tokens[2], "ROW")) throw new ArgumentException("Missing ROW keyword.");
+
+        List<int> indices = new List<int>();
+        for (int i = 3; i < tokens.Count; i++)
         {
-            if (StringHelper.CheckSubstring(upper, i, "FROM"))
-            {
-                fromIndex = i;
-                break;
-            }
+            if (tokens[i] != ",") indices.Add(StringHelper.ParseInt(tokens[i]));
         }
 
-        if (fromIndex == -1) throw new ArgumentException("Syntax Error: Missing FROM.");
-
-        string rowsPart = StringHelper.Trim(StringHelper.Substring(content, 0, fromIndex));
-        string[] rowParts = StringHelper.Split(rowsPart, ',');
-        int[] indices = new int[rowParts.Length];
-        for (int i = 0; i < rowParts.Length; i++)
-        {
-            indices[i] = StringHelper.ParseInt(StringHelper.Trim(rowParts[i]));
-        }
-
-        string tableName = StringHelper.Trim(StringHelper.Substring(content, fromIndex + "FROM".Length, content.Length - (fromIndex + "FROM".Length)));
-        return new GetRowResult
-        {
-            TableName = tableName,
-            RowIndices = indices
-        };
+        return new GetRowResult { TableName = tableName, RowIndices = ListHelper.ToIntArray(indices) };
     }
 
     public static InsertResult ParseInsert(string commandLine)
     {
-        string commandPart = StringHelper.Substring(commandLine, "INSERT INTO".Length, commandLine.Length - "INSERT INTO".Length);
-        string content = StringHelper.Trim(commandPart);
+        List<string> tokens = Tokenize(commandLine);
 
-        int valuesIndex = -1;
-        for (int i = 0; i < content.Length; i++)
+        if (tokens.Count < 3 || !IsKeyword(tokens[0], "INSERT") || !IsKeyword(tokens[1], "INTO"))
+            throw new ArgumentException("Expected INSERT INTO [Table] ...");
+
+        string tableName = tokens[2];
+
+        int valIdx = -1;
+        for (int i = 3; i < tokens.Count; i++)
         {
-            if ((content[i] == 'V' || content[i] == 'v') && StringHelper.CheckSubstring(content, i, "VALUES"))
+            if (IsKeyword(tokens[i], "VALUES")) { valIdx = i; break; }
+        }
+        if (valIdx == -1) throw new ArgumentException("Missing VALUES clause.");
+
+        List<string> cols = new List<string>();
+        for (int i = 3; i < valIdx; i++)
+        {
+            string t = tokens[i];
+            if (t != "(" && t != ")" && t != ",") cols.Add(t);
+        }
+
+        List<string> vals = new List<string>();
+        for (int i = valIdx + 1; i < tokens.Count; i++)
+        {
+            string t = tokens[i];
+            if (t != "(" && t != ")" && t != ",")
             {
-                valuesIndex = i;
-                break;
+                if (t.Length >= 2 && t[0] == '\'' && t[t.Length - 1] == '\'')
+                    vals.Add(StringHelper.Substring(t, 1, t.Length - 2));
+                else
+                    vals.Add(t);
             }
         }
-        if (valuesIndex == -1) throw new ArgumentException("Syntax Error: Missing VALUES clause.");
 
-        string headerPart = StringHelper.Trim(StringHelper.Substring(content, 0, valuesIndex));
-        int valuesPartStart = valuesIndex + "VALUES".Length;
-        string valuesPart = StringHelper.Trim(StringHelper.Substring(content, valuesPartStart, content.Length - valuesPartStart));
-
-        int headerBracketOpen = StringHelper.IndexOf(headerPart, '(');
-        int headerBracketClose = StringHelper.IndexOf(headerPart, ')');
-        if (headerBracketOpen == -1 || headerBracketClose == -1) throw new ArgumentException("Syntax Error: Missing brackets for column list.");
-
-        string tableName = StringHelper.Trim(StringHelper.Substring(headerPart, 0, headerBracketOpen));
-
-        int colsLenght = headerBracketClose - headerBracketOpen - 1;
-        string colsContent = StringHelper.Substring(headerPart, headerBracketOpen + 1, colsLenght);
-
-        string[] rawCols = StringHelper.Split(colsContent, ',');
-        string[] cleanCols = new string[rawCols.Length];
-        for (int i = 0; i < rawCols.Length; i++)
-        {
-            cleanCols[i] = StringHelper.Trim(rawCols[i]);
-        }
-
-        int valuesBracketOpen = StringHelper.IndexOf(valuesPart, '(');
-        int valuesBracketClose = StringHelper.IndexOf(valuesPart, ')');
-        if (valuesBracketOpen == -1 || valuesBracketClose == -1) throw new ArgumentException("Syntax Error: Missing brackets for values list.");
-
-        int valsLength = valuesBracketClose - valuesBracketOpen - 1;
-        string valsContent = StringHelper.Substring(valuesPart, valuesBracketOpen + 1, valsLength);
-
-        string[] rawVals = StringHelper.Split(valsContent, ',');
-        string[] cleanVals = new string[rawVals.Length];
-
-        for (int i = 0; i < rawVals.Length; i++)
-        {
-            string val = StringHelper.Trim(rawVals[i]);
-            if (val.Length >= 2 && val[0] == '\'' && val[val.Length - 1] == '\'')
-            {
-                val = StringHelper.Substring(val, 1, val.Length - 2);
-            }
-            cleanVals[i] = val;
-        }
-        if (cleanCols.Length != cleanVals.Length)
-        {
-            throw new ArgumentException($"Error: Column count ({cleanCols.Length}) does not match Value count ({cleanVals.Length}).");
-        }
+        if (cols.Count != vals.Count)
+            throw new ArgumentException($"Columns ({cols.Count}) != Values ({vals.Count})");
 
         return new InsertResult
         {
             TableName = tableName,
-            Columns = cleanCols,
-            Values = cleanVals
+            Columns = ListHelper.ToStringArray(cols), 
+            Values = ListHelper.ToStringArray(vals)   
         };
     }
 
     public static CreateTableResult ParseCreateTable(string commandLine)
     {
-        string commandPart = StringHelper.Substring(commandLine, "CREATE TABLE".Length, commandLine.Length - "CREATE TABLE".Length);
-        string content = StringHelper.Trim(commandPart);
+        List<string> tokens = Tokenize(commandLine);
+        if (tokens.Count < 5 || !IsKeyword(tokens[0], "CREATE") || !IsKeyword(tokens[1], "TABLE"))
+            throw new ArgumentException("Syntax Error: usage CREATE TABLE [Name] (...)");
 
-        int bracketOpen = StringHelper.IndexOf(content, '(');
-        if (bracketOpen == -1)
-        {
-            throw new ArgumentException("Syntax Error: Missing opening parenthesis in CREATE TABLE command.");
-        }
+        string tableName = tokens[2];
+        if (tokens[3] != "(" || tokens[tokens.Count - 1] != ")")
+            throw new ArgumentException("Definition must be enclosed in ( )");
 
-        string tableNamePart = StringHelper.Substring(content, 0, bracketOpen);
-        string tableName = StringHelper.Trim(tableNamePart);
-        if (tableName.Length == 0)
-        {
-            throw new ArgumentException("Syntax Error: Missing table name.");
-        }
+        List<ColumnDefinition> colDefs = new List<ColumnDefinition>();
+        List<string> currentGroup = new List<string>();
 
-        int bracketClose = -1;
-        int depth = 0;
-        for (int i = bracketOpen; i < content.Length; i++)
+        for (int i = 4; i < tokens.Count - 1; i++)
         {
-            if (content[i] == '(') depth++;
-            else if (content[i] == ')')
+            if (tokens[i] == ",")
             {
-                depth--;
-                if (depth == 0)
+                if (currentGroup.Count > 0)
                 {
-                    bracketClose = i;
-                    break;
+                    colDefs.Add(ParseColumnFromTokens(currentGroup));
+                    currentGroup.Clear();
                 }
             }
+            else
+            {
+                currentGroup.Add(tokens[i]);
+            }
         }
-        if (bracketClose == -1 || bracketClose <= bracketOpen)
+        if (currentGroup.Count > 0) colDefs.Add(ParseColumnFromTokens(currentGroup));
+
+        return new CreateTableResult { TableName = tableName, ColumnDefinitions = colDefs };
+    }
+
+    public static DropIndexResult ParseDropIndex(string commandLine)
+    {
+        List<string> tokens = Tokenize(commandLine);
+
+        if (tokens.Count < 5 ||
+            !IsKeyword(tokens[0], "DROP") ||
+            !IsKeyword(tokens[1], "INDEX") ||
+            !IsKeyword(tokens[3], "ON"))
         {
-            throw new ArgumentException("Syntax Error: Missing closing parenthesis in CREATE TABLE command.");
+            throw new ArgumentException("Syntax Error: usage DROP INDEX [ColName] ON [TableName]");
         }
 
-        int columnsLength = bracketClose - bracketOpen - 1;
-        string columnsString = StringHelper.Trim(StringHelper.Substring(content, bracketOpen + 1, columnsLength));
-
-        List<ColumnDefinition> columnDefs = ParseColumnDefinitions(columnsString);
-
-        return new CreateTableResult
+        return new DropIndexResult
         {
-            TableName = tableName,
-            ColumnDefinitions = columnDefs
+            IndexName = tokens[2],
+            TableName = tokens[4]
         };
     }
 
-    private static List<ColumnDefinition> ParseColumnDefinitions(string columnsString)
+    // --- HELPERS ---
+
+    private static ColumnDefinition ParseColumnFromTokens(List<string> tokens)
     {
-        var columnDefs = new List<ColumnDefinition>();
+        string fullStr = "";
+        foreach (var t in tokens) fullStr += t + " ";
 
-        string[] columnParts = StringHelper.Split(columnsString, ',');
+        ColumnDefinition def = new ColumnDefinition();
 
-        foreach (string part in columnParts)
+        int colonIdx = -1;
+        for (int i = 0; i < tokens.Count; i++) if (tokens[i] == ":") { colonIdx = i; break; }
+
+        if (colonIdx == -1) throw new ArgumentException($"Missing colon in column definition.");
+
+        def.Name = tokens[0]; 
+
+        string typeStr = tokens[colonIdx + 1];
+
+        if (typeStr.ToLower() == "string")
         {
-            string currentPart = StringHelper.Trim(part);
-            if (currentPart.Length == 0) continue;
-
-            columnDefs.Add(ParseSingleColumn(currentPart));
-        }
-
-        if (columnDefs.Count == 0)
-        {
-            throw new ArgumentException("Syntax Error: CREATE TABLE must define at least one column.");
-        }
-
-        return columnDefs;
-    }
-
-    private static ColumnDefinition ParseSingleColumn(string columnString)
-    {
-        var def = new ColumnDefinition();
-
-        string[] parts = StringHelper.Split(columnString, ':');
-
-        if (parts.Length < 2)
-        {
-            throw new ArgumentException($"Syntax Error: Missing colon (:) separator in column definition: {columnString}");
-        }
-
-
-        def.Name = StringHelper.Trim(parts[0]);
-
-        string typeAndDefault = StringHelper.Trim(StringHelper.CombineParts(parts, 1));
-
-        string typeString;
-
-        string lowerTypeAndDefault = StringHelper.ToLower(typeAndDefault);
-
-        int defaultIndex = -1;
-        string lower = lowerTypeAndDefault;
-        for (int i = 0; i + "default".Length <= lower.Length; i++)
-        {
-            if (lower[i] == 'd' && StringHelper.CheckSubstring(lower, i, "default"))
+            if (colonIdx + 4 < tokens.Count && tokens[colonIdx + 2] == "(" && tokens[colonIdx + 4] == ")")
             {
-                defaultIndex = i;
+                typeStr += "(" + tokens[colonIdx + 3] + ")";
+            }
+        }
+
+        ParseColumnType(typeStr, def);
+
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (IsKeyword(tokens[i], "DEFAULT") && i + 1 < tokens.Count)
+            {
+                string val = tokens[i + 1];
+                if (val.Length >= 2 && val[0] == '\'' && val[val.Length - 1] == '\'')
+                    def.DefaultValue = StringHelper.Substring(val, 1, val.Length - 2);
                 break;
             }
         }
-
-        if (defaultIndex != -1)
-        {
-
-            string typePart = StringHelper.Trim(StringHelper.Substring(typeAndDefault, 0, defaultIndex));
-
-            typeString = typePart;
-
-
-
-            int valueStartIndex = defaultIndex + "default".Length;
-
-            if (valueStartIndex < typeAndDefault.Length && typeAndDefault[valueStartIndex] == ' ')
-
-            {
-
-                valueStartIndex++;
-
-            }
-
-            string defaultValuePart = StringHelper.Trim(StringHelper.Substring(typeAndDefault, valueStartIndex, typeAndDefault.Length - valueStartIndex));
-
-
-
-            if (defaultValuePart.Length > 1 && defaultValuePart[0] == '\'' && defaultValuePart[defaultValuePart.Length - 1] == '\'')
-
-            {
-
-                def.DefaultValue = StringHelper.Substring(defaultValuePart, 1, defaultValuePart.Length - 2);
-
-            }
-
-            else
-
-            {
-
-                throw new ArgumentException($"Syntax Error: Invalid default value format for column '{def.Name}'. Must be enclosed in single quotes.");
-
-            }
-
-        }
-
-        else
-
-        {
-
-            typeString = StringHelper.Trim(typeAndDefault);
-
-        }
-
-        ParseColumnType(typeString, def);
 
         return def;
     }
 
     private static void ParseColumnType(string typeString, ColumnDefinition def)
     {
-        string trimmedType = StringHelper.Trim(typeString);
-        string lowerType = StringHelper.ToLower(trimmedType);
+        string lower = StringHelper.ToLower(typeString);
 
-        if (StringHelper.Equals(lowerType, "int"))
-        {
-            def.Type = ColumnType.INT;
-        }
-        else if (StringHelper.Equals(lowerType, "date"))
-        {
-            def.Type = ColumnType.DATE;
-        }
-        else if (StringHelper.StartsWith(lowerType, "string"))
+        if (lower == "int") def.Type = ColumnType.INT;
+        else if (lower == "date") def.Type = ColumnType.DATE;
+        else if (StringHelper.StartsWith(lower, "string"))
         {
             def.Type = ColumnType.STRING;
-
-            int start = StringHelper.IndexOf(lowerType, '(');
-            int end = StringHelper.IndexOf(lowerType, ')');
-
-            if (start != -1 && end != -1 && end > start)
+            int start = StringHelper.IndexOf(lower, '(');
+            int end = StringHelper.IndexOf(lower, ')');
+            if (start != -1 && end != -1)
             {
-                string sizeStr = StringHelper.Trim(StringHelper.Substring(lowerType, start + 1, end - start - 1));
+                string num = StringHelper.Substring(lower, start + 1, end - start - 1);
+                def.MaxStringLength = StringHelper.ParseInt(num);
+            }
+            else throw new ArgumentException("String type needs length: string(X)");
+        }
+        else throw new ArgumentException($"Unknown type: {typeString}");
+    }
 
-                if (int.TryParse(sizeStr, out int size) && size > 0)
-                {
-                    def.MaxStringLength = size;
-                }
-                else
-                {
-                    throw new ArgumentException($"Syntax Error: Invalid string size specified for column '{def.Name}'. Size must be a positive integer.");
-                }
+    private static List<string> Tokenize(string input)
+    {
+        List<string> tokens = new List<string>();
+        string currentToken = "";
+        bool inQuotes = false;
+
+        for (int i = 0; i < input.Length; i++)
+        {
+            char c = input[i];
+
+            if (c == '\'')
+            {
+                inQuotes = !inQuotes;
+                currentToken += c;
+            }
+            else if (inQuotes)
+            {
+                currentToken += c;
             }
             else
             {
-                throw new ArgumentException($"Syntax Error: STRING type must specify max length, e.g., string(255).");
+                if (char.IsWhiteSpace(c))
+                {
+                    if (currentToken.Length > 0)
+                    {
+                        tokens.Add(currentToken);
+                        currentToken = "";
+                    }
+                }
+                else if (c == ',' || c == '(' || c == ')' || c == ':')
+                {
+                    if (currentToken.Length > 0)
+                    {
+                        tokens.Add(currentToken);
+                        currentToken = "";
+                    }
+                    tokens.Add(c.ToString());
+                }
+                else if (c == '<' || c == '>' || c == '=')
+                {
+                    if (currentToken.Length > 0)
+                    {
+                        tokens.Add(currentToken);
+                        currentToken = "";
+                    }
+
+                    if (i + 1 < input.Length && input[i + 1] == '=')
+                    {
+                        tokens.Add(c.ToString() + "="); 
+                        i++; 
+                    }
+                    else if (c == '<' && i + 1 < input.Length && input[i + 1] == '>')
+                    {
+                        tokens.Add("<>"); 
+                        i++;
+                    }
+                    else
+                    {
+                        tokens.Add(c.ToString());
+                    }
+                }
+                else
+                {
+                    currentToken += c;
+                }
             }
         }
-        else
-        {
-            throw new ArgumentException($"Syntax Error: Unknown column type specified: {typeString}");
-        }
+        if (currentToken.Length > 0) tokens.Add(currentToken);
+
+        return tokens;
+    }
+    private static bool IsKeyword(string token, string keyword)
+    {
+        return StringHelper.Equals(StringHelper.ToUpper(token), keyword);
     }
 }
