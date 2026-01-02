@@ -8,21 +8,16 @@ using System.Collections.Generic;
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 
-app.UseDefaultFiles(); // Serves index.html
-app.UseStaticFiles();  // Serves CSS/JS
+app.UseDefaultFiles(); 
+app.UseStaticFiles();  
 
-// Initialize your Database Engine
 var dbManager = new CommandManager();
 
-// --- THE API ENDPOINT ---
-// This is where the frontend sends the engine command
 app.MapPost("/api/execute", async (HttpRequest request) =>
 {
     var reader = new StreamReader(request.Body);
     var jsonBody = await reader.ReadToEndAsync();
 
-    // Manual JSON parsing to avoid dependencies
-    // Expects: { "command": "TABLEINFO Students" }
     string command = "";
     string cmdKey = "\"command\":";
     int cmdIdx = StringHelper.IndexOf(jsonBody, cmdKey);
@@ -55,17 +50,14 @@ app.MapPost("/api/execute", async (HttpRequest request) =>
         }
         else
         {
-            // Capture Console Output for INSERT/DELETE/CREATE
             var writer = new StringWriter();
             var originalOut = Console.Out;
             Console.SetOut(writer);
 
-            // --- ДОБАВЕТЕ ТАЗИ ПРОВЕРКА ТУК ---
             if (StringHelper.StartsWith(upper, "CHECKDB"))
             {
                 dbManager.HandleCheckIntegrity(command);
             }
-            // -----------------------------------
             else if (StringHelper.StartsWith(upper, "INSERT")) dbManager.HandleInsert(CommandParser.ParseInsert(command));
             else if (StringHelper.StartsWith(upper, "CREATE TABLE")) dbManager.HandleCreateTable(CommandParser.ParseCreateTable(command));
             else if (StringHelper.StartsWith(upper, "DELETE")) dbManager.HandleDelete(CommandParser.ParseDelete(command));
@@ -74,7 +66,7 @@ app.MapPost("/api/execute", async (HttpRequest request) =>
             else if (StringHelper.StartsWith(upper, "TABLEINFO")) dbManager.HandleTableInfo(CommandParser.ParseTableInfo(command));
 
             response.Success = true;
-            response.Message = writer.ToString(); // Сега текстът от CHECKDB ще влезе тук
+            response.Message = writer.ToString();
             Console.SetOut(originalOut);
         }
     }
@@ -94,7 +86,6 @@ app.MapGet("/api/tables", () =>
 
 app.Run();
 
-// Helper for JSON Response
 class ApiResponse
 {
     public bool Success { get; set; }
