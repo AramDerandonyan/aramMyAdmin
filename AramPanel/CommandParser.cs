@@ -164,7 +164,7 @@ public static class CommandParser
                     whereTokens.Add(tokens[currentIdx]);
                     currentIdx++;
                 }
-                whereClause = string.Join(" ", whereTokens); 
+                whereClause = StringHelper.Join(" ", whereTokens);
             }
             else if (IsKeyword(tokens[currentIdx], "ORDER"))
             {
@@ -215,7 +215,7 @@ public static class CommandParser
                 if (tokens[i] != ",") indices.Add(StringHelper.ParseInt(tokens[i]));
             }
 
-            return new DeleteResult { TableName = tableName, IsWhereDelete = false, RowIndices = ListHelper.ToIntArray(indices) }; 
+            return new DeleteResult { TableName = tableName, IsWhereDelete = false, RowIndices = ListHelper.ToIntArray(indices) };
         }
 
         throw new ArgumentException("DELETE requires WHERE or ROW.");
@@ -281,8 +281,8 @@ public static class CommandParser
         return new InsertResult
         {
             TableName = tableName,
-            Columns = ListHelper.ToStringArray(cols), 
-            Values = ListHelper.ToStringArray(vals)   
+            Columns = ListHelper.ToStringArray(cols),
+            Values = ListHelper.ToStringArray(vals)
         };
     }
 
@@ -352,7 +352,7 @@ public static class CommandParser
 
         if (colonIdx == -1) throw new ArgumentException($"Missing colon in column definition.");
 
-        def.Name = tokens[0]; 
+        def.Name = tokens[0];
 
         string typeStr = tokens[colonIdx + 1];
 
@@ -449,12 +449,12 @@ public static class CommandParser
 
                     if (i + 1 < input.Length && input[i + 1] == '=')
                     {
-                        tokens.Add(c.ToString() + "="); 
-                        i++; 
+                        tokens.Add(c.ToString() + "=");
+                        i++;
                     }
                     else if (c == '<' && i + 1 < input.Length && input[i + 1] == '>')
                     {
-                        tokens.Add("<>"); 
+                        tokens.Add("<>");
                         i++;
                     }
                     else

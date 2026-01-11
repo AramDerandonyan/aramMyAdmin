@@ -101,7 +101,7 @@ public class BinarySearchTree
         }
         else
         {
-            return string.Compare(val1, val2, StringComparison.OrdinalIgnoreCase);
+            return StringHelper.Compare(val1, val2);
         }
     }
 }

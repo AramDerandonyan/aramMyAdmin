@@ -163,7 +163,7 @@ public class CommandManager
                 }
             }
             if (index != -1) valueToInsert = result.Values[index];
-            else if (!string.IsNullOrEmpty(col.DefaultValue)) valueToInsert = col.DefaultValue;
+            else if (!StringHelper.IsNullOrEmpty(col.DefaultValue)) valueToInsert = col.DefaultValue;
             else throw new Exception($"Field '{col.Name}' is missing and has no default value.");
 
             byte[] fieldBytes = null;
@@ -299,7 +299,7 @@ public class CommandManager
         {
             byte[] buffer = new byte[metadata.RecordSize];
 
-            Console.WriteLine(string.Join("\t", ListHelper.ToStringArray(metadata.Columns.ConvertAll(c => c.Name))));
+            Console.WriteLine(StringHelper.Join("\t", ListHelper.ToStringArray(metadata.Columns.ConvertAll(c => c.Name))));
 
             foreach (int rowIndex in result.RowIndices)
             {
@@ -317,7 +317,7 @@ public class CommandManager
                     else
                     {
                         string[] rowData = ExtractRowData(buffer, metadata.Columns);
-                        Console.WriteLine(string.Join("\t", rowData));
+                        Console.WriteLine(StringHelper.Join("\t", rowData));
                     }
                 }
             }
@@ -379,7 +379,7 @@ public class CommandManager
 
             List<long> specificOffsets = null;
 
-            if (!string.IsNullOrEmpty(result.WhereClause) &&
+            if (!StringHelper.IsNullOrEmpty(result.WhereClause) &&
                 StringHelper.IndexOf(result.WhereClause, " AND ") == -1 &&
                 StringHelper.IndexOf(result.WhereClause, " OR ") == -1)
             {
@@ -470,7 +470,7 @@ public class CommandManager
                 results = unique;
             }
 
-            if (!string.IsNullOrEmpty(result.OrderByColumn))
+            if (!StringHelper.IsNullOrEmpty(result.OrderByColumn))
             {
                 int sortIndex = -1;
                 for (int i = 0; i < displayCols.Count; i++)
@@ -489,7 +489,8 @@ public class CommandManager
                             string valA = results[j][sortIndex];
                             string valB = results[j + 1][sortIndex];
                             if (isInt) { if (StringHelper.ParseInt(valA) > StringHelper.ParseInt(valB)) swap = true; }
-                            else { if (string.Compare(valA, valB) > 0) swap = true; }
+                            // else { if (string.Compare(valA, valB) > 0) swap = true; }
+                            else { if (StringHelper.Compare(valA, valB) > 0) swap = true; }
 
                             if (swap) { var temp = results[j]; results[j] = results[j + 1]; results[j + 1] = temp; }
                         }
@@ -725,7 +726,9 @@ public class CommandManager
                     byte[] b = new byte[column.MaxStringLength]; fs.Read(b, 0, b.Length);
                     string val = System.Text.Encoding.UTF8.GetString(b);
                     int nullIdx = StringHelper.IndexOf(val, '\0'); if (nullIdx != -1) val = StringHelper.Substring(val, 0, nullIdx);
-                    compareResult = string.Compare(val, targetValue, StringComparison.OrdinalIgnoreCase);
+                    // compareResult = string.Compare(val, targetValue, StringComparison.OrdinalIgnoreCase);
+                    compareResult = StringHelper.Compare(val, targetValue);
+
                 }
 
                 if (compareResult == 0)
@@ -833,7 +836,9 @@ public class CommandManager
             byte[] b = new byte[col.MaxStringLength]; fs.Read(b, 0, b.Length);
             string val = System.Text.Encoding.UTF8.GetString(b);
             int nullIdx = StringHelper.IndexOf(val, '\0'); if (nullIdx != -1) val = StringHelper.Substring(val, 0, nullIdx);
-            compare = string.Compare(val, targetStr, StringComparison.OrdinalIgnoreCase);
+            // compare = string.Compare(val, targetStr, StringComparison.OrdinalIgnoreCase);
+            compare = StringHelper.Compare(val, targetStr);
+
         }
 
         fs.Seek(8, SeekOrigin.Current);
@@ -849,7 +854,7 @@ public class CommandManager
     private bool EvaluateRecursively(byte[] recordBuffer, TableMetadata metadata, string expression)
     {
         string expr = StringHelper.Trim(expression);
-        if (string.IsNullOrEmpty(expr)) return true;
+        if (StringHelper.IsNullOrEmpty(expr)) return true;
 
         int orIndex = FindSplitIndex(expr, " OR ");
         if (orIndex != -1)
@@ -952,7 +957,9 @@ public class CommandManager
             string actual = System.Text.Encoding.UTF8.GetString(recordBuffer, col.ByteOffset, col.MaxStringLength);
             int nullIdx = StringHelper.IndexOf(actual, '\0');
             if (nullIdx != -1) actual = StringHelper.Substring(actual, 0, nullIdx);
-            int compare = string.Compare(actual, valStr, StringComparison.OrdinalIgnoreCase);
+            // int compare = string.Compare(actual, valStr, StringComparison.OrdinalIgnoreCase);
+            int compare = StringHelper.Compare(actual, valStr);
+
             if (op == "=") return compare == 0;
             if (op == "<>") return compare != 0;
             if (op == ">") return compare > 0;

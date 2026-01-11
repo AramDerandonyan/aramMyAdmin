@@ -75,6 +75,28 @@ public static class StringHelper
         }
         return new string(chars);
     }
+    public static int Compare(string a, string b)
+    {
+        if (ReferenceEquals(a, b)) return 0;
+        if (a is null) return -1;
+        if (b is null) return 1;
+
+        int len = Math.Min(a.Length, b.Length);
+        for (int i = 0; i < len; i++)
+        {
+            char ca = a[i];
+            char cb = b[i];
+            char ua = char.ToUpperInvariant(ca);
+            char ub = char.ToUpperInvariant(cb);
+            if (ua != ub) return ua - ub;
+        }
+
+        return a.Length - b.Length;
+    }
+    public static bool IsNullOrEmpty(string s)
+    {
+        return s == null || s.Length == 0;
+    }
     public static bool Equals(string a, string b)
     {
         if (a.Length != b.Length)
@@ -289,11 +311,87 @@ public static class StringHelper
         return -1;
     }
 
+    public static string Join(string separator, List<string> inputs)
+    {
+        if (inputs.Count == 0) return "";
+
+        int totalLength = 0;
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            totalLength += inputs[i].Length;
+        }
+
+        if (inputs.Count > 1)
+        {
+            totalLength += (inputs.Count - 1) * separator.Length;
+        }
+
+        char[] result = new char[totalLength];
+        int currentPos = 0;
+
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            string input = inputs[i];
+            for (int j = 0; j < input.Length; j++)
+            {
+                result[currentPos] = input[j];
+                currentPos++;
+            }
+            if (i < inputs.Count - 1)
+            {
+                for (int k = 0; k < separator.Length; k++)
+                {
+                    result[currentPos] = separator[k];
+                    currentPos++;
+                }
+            }
+        }
+        return new string(result);
+    }
+
+    public static string Join(string separator, string[] inputs)
+    {
+        if (inputs.Length == 0) return "";
+
+        int totalLength = 0;
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            totalLength += inputs[i].Length;
+        }
+
+        if (inputs.Length > 1)
+        {
+            totalLength += (inputs.Length - 1) * separator.Length;
+        }
+
+        char[] result = new char[totalLength];
+        int currentPos = 0;
+
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            string input = inputs[i];
+            for (int j = 0; j < input.Length; j++)
+            {
+                result[currentPos] = input[j];
+                currentPos++;
+            }
+            if (i < inputs.Length - 1)
+            {
+                for (int k = 0; k < separator.Length; k++)
+                {
+                    result[currentPos] = separator[k];
+                    currentPos++;
+                }
+            }
+        }
+        return new string(result);
+    }
+
     public static int IndexOf(string input, string pattern)
     {
         if (input == null || pattern == null) return -1;
         if (pattern.Length == 0) return 0;
-        
+
         for (int i = 0; i <= input.Length - pattern.Length; i++)
         {
             bool match = true;
@@ -305,8 +403,8 @@ public static class StringHelper
                     break;
                 }
             }
-            if (match) return i; 
+            if (match) return i;
         }
-        return -1; 
+        return -1;
     }
 }
